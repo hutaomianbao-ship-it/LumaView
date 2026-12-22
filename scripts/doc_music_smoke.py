@@ -7,9 +7,9 @@ is not installed the test still exercises WAV playback, seeking and advance.
 import argparse
 import shutil
 import wave
-from smoke import dock_right, Path, ROOT, USER, Window, wt, c, subprocess, tempfile, time
+from smoke import window_rect, xy, dock_right, Path, ROOT, USER, Window, wt, c, subprocess, tempfile, time
 
-USER.GetDlgItem.restype = wt.HWND
+USER.GetDlgItem.restype = USER.ChildWindowFromPointEx.restype = wt.HWND
 
 
 def control(window, n):
@@ -26,10 +26,54 @@ def text_of(h):
 
 def click_bottom(w, x, md=False):
     right = dock_right(w, 614 if md else 522)
-    w.click_at(right-x*w.d, w.size()[1]-34*w.d)
+    pos = wt.POINT(round(right-x*w.d), round(w.size()[1]-34*w.d))
+    def target():
+        return USER.ChildWindowFromPointEx(w.h, pos, 7)  # skip disabled, hidden and transparent
+    hwnd = target()
+    if hwnd != w.h.value:
+        child = wt.HWND(hwnd)
+        pt = wt.POINT(pos.x, pos.y)
+        USER.MapWindowPoints(w.h, child, c.byref(pt), 1)
+        assert USER.PostMessageW(child, 0x200, 0, xy(pt.x, pt.y))
+        time.sleep(.15)
+    assert target() == w.h.value, "RichEdit intercepts the Dock"
+    w.click_at(pos.x, pos.y)
 
 
 def documents(exe, work):
+    long_doc = Path(work) / "长文档.txt"
+    long_doc.write_text("正文 abc 123 " * 2000, encoding="utf8")
+    with Window(exe, long_doc, work, background=True) as w:
+        src=control(w,2041)
+        rect=window_rect(src)
+        USER.SendMessageW(src, 0xb6, 0, 22)
+        line=USER.SendMessageW(src, 0xce, 0, 0)
+        assert line > 0
+        def bottom_pixels():
+            frame=w.region(0, round(w.size()[1]/2-37*w.d), round(30*w.d))
+            return tuple(frame[i::4] for i in range(3))
+        time.sleep(.12)
+        original=bottom_pixels()
+        for _ in range(2):
+            USER.PostMessageW(src,0x200,0,xy(w.size()[0]/2,rect[3]-rect[1]-34*w.d))
+            time.sleep(.15)
+            USER.PostMessageW(src,0x200,0,xy(150,100))
+            time.sleep(.8)
+            assert USER.SendMessageW(src,0xce,0,0)==line
+            assert bottom_pixels()==original, "bottom text changed after Dock closed"
+        print("PASS  bottom text pixels and scroll position after hover")
+        lines=USER.SendMessageW(src,0xba,0,0)
+        for _ in range(2):
+            click_bottom(w, 522-176)
+            assert USER.SendMessageW(src,0xba,0,0)>lines
+            click_bottom(w, 522-128)
+            USER.PostMessageW(src,0x200,0,xy(150,100))
+            time.sleep(.8)
+            point=wt.POINT(w.size()[0]//2,round(w.size()[1]-34*w.d))
+            assert USER.ChildWindowFromPointEx(w.h,point,7)==src.value
+            assert window_rect(src)==rect
+            assert USER.SendMessageW(src,0xba,0,0)==lines
+        print("PASS  zoom, reset and restored editor hit testing")
     for enc in ("utf-8", "utf-8-sig", "utf-16", "utf-16-be", "utf-32", "gbk", "big5"):
         path = Path(work) / "中文 文档.txt"
         text = ("這是一份繁體中文測試文件，請確認所有文字都可以正確顯示。"

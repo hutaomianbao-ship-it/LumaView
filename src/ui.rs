@@ -629,7 +629,16 @@ impl App {
                 alpha,
             );
         }
-        c.round(r, radius, if self.light { 0xf5f9fbfc } else { 0xee171c23 });
+        let fill = if self.light { 0xf5f9fbfc } else { 0xee171c23 };
+        c.round(
+            r,
+            radius,
+            if self.editor.is_some() {
+                fill | 0xff000000
+            } else {
+                fill
+            },
+        );
         c.border(r, radius, if self.light { 0x22103149 } else { 0x36ffffff });
     }
 

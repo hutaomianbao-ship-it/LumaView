@@ -289,6 +289,7 @@ impl Surface {
 
 pub struct Editor {
     source: Surface,
+    placement: Option<(Rect, f32, bool, usize)>,
     preview: Option<Surface>,
     pub reading: bool,
     pub markdown: bool,
@@ -318,6 +319,7 @@ impl Editor {
         let mut it = Self {
             parent,
             source,
+            placement: None,
             doc,
             light,
             markdown,
@@ -441,8 +443,50 @@ impl Editor {
             let _ = SetFocus(self.visible().0);
         }
     }
-    pub fn locate(&self, r: Rect, d: f32) {
-        self.visible().position(r, d, self.reading, self.zoom)
+    // A disabled layered child does not block its RichEdit sibling. Exclude
+    // the opaque interior from both native painting and pointer hit testing.
+    // Keep the layout rectangle and scrollbar intact when the dock moves.
+    pub fn locate(&mut self, r: Rect, d: f32, dock: Option<Rect>) -> bool {
+        use windows::Win32::Graphics::Gdi::*;
+        // EM_SETRECT and EM_SETZOOM can scroll or reflow a live selection.
+        // A hover changes only the clipping region.
+        let placement = (r, d, self.reading, self.zoom);
+        if self.placement != Some(placement) {
+            self.visible().position(r, d, self.reading, self.zoom);
+            self.placement = Some(placement);
+        }
+        let hwnd = self.visible().0;
+        unsafe {
+            let Some(bar) = dock else {
+                SetWindowRgn(hwnd, HRGN::default(), true);
+                let _ = InvalidateRect(hwnd, None, true);
+                return true;
+            };
+            let px = |n: f32| (n * d).round() as i32;
+            let x = px(r.x);
+            let y = px(r.y);
+            let body = CreateRectRgn(0, 0, px(r.w), px(r.h));
+            let diameter = px(2. * crate::model::DOCK_RADIUS) - 2;
+            let hole = CreateRoundRectRgn(
+                px(bar.x) - x + 1,
+                px(bar.y) - y + 1,
+                px(bar.x + bar.w) - x,
+                px(bar.y + bar.h) - y,
+                diameter,
+                diameter,
+            );
+            let ok = !body.is_invalid()
+                && !hole.is_invalid()
+                && CombineRgn(body, body, hole, RGN_DIFF).0 != 0
+                && SetWindowRgn(hwnd, body, true) != 0;
+            if !hole.is_invalid() {
+                let _ = DeleteObject(hole);
+            }
+            if !ok && !body.is_invalid() {
+                let _ = DeleteObject(body);
+            }
+            ok
+        }
     }
     fn draw_preview(&mut self) -> Result<(), String> {
         let text = self.text();

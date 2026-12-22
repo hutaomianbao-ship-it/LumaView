@@ -410,8 +410,16 @@ impl App {
         if self.overlay_pending() || self.window_pending() {
             self.timer()
         }
-        if let Some(ed) = &self.editor {
-            ed.locate(v, self.d)
+        let dock = (self.editor.is_some() && !self.layer_failed && self.bars().dock())
+            .then(|| self.dock_rect());
+        if let Some(ed) = &mut self.editor {
+            if dock.is_none() {
+                self.dock_layer = None;
+            }
+            if !ed.locate(v, self.d, dock) {
+                self.layer_failed = true;
+                return self.layout();
+            }
         }
         self.sync_video(self.visible_side());
         shell::header(self.bars().title(), self.active(), self.full());
