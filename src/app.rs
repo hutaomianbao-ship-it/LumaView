@@ -242,8 +242,8 @@ impl App {
             (188., 40.)
         } else {
             match self.kind {
-                Kind::Movie => (644., 56.),
-                Kind::Music => (606., 56.),
+                Kind::Movie => (644., 62.),
+                Kind::Music => (606., 62.),
                 Kind::Doc => (
                     if self.editor.as_ref().is_some_and(|e| e.markdown) {
                         614.
@@ -486,8 +486,13 @@ impl App {
     fn files_async(&self, paths: Vec<PathBuf>, siblings: bool) {
         let g = self.group;
         let tx = self.tx.clone();
+        let group = self.kind.group();
         thread::spawn(move || {
-            tx.send(Event::Files(g, collect(paths, siblings), siblings));
+            let mut files = collect(paths, siblings);
+            if siblings {
+                files.retain(|p| open_kind(p).is_some_and(|k| k.group() == group));
+            }
+            tx.send(Event::Files(g, files, siblings));
         });
     }
     pub fn open(&mut self, paths: Vec<PathBuf>) {
@@ -563,7 +568,7 @@ impl App {
         self.index = i;
         self.loading = true;
         let path = self.files[i].clone();
-        self.kind = kind(&path).unwrap_or(Kind::Photo);
+        self.kind = open_kind(&path).unwrap_or(Kind::Photo);
         if !self.photo() && self.kind != Kind::Movie {
             self.clean = false;
         }
@@ -770,11 +775,9 @@ impl App {
                     self.overlay.hide(self.mouse);
                     self.layout()
                 }
-                Event::Files(g, mut files, siblings) if self.group == g => {
+                Event::Files(g, files, siblings) if self.group == g => {
                     if siblings {
                         if let Some(current) = self.files.get(self.index) {
-                            let group = self.kind.group();
-                            files.retain(|p| kind(p).is_some_and(|k| k.group() == group));
                             if let Some(i) = files.iter().position(|f| {
                                 f == current
                                     || f.as_os_str().eq_ignore_ascii_case(current.as_os_str())
@@ -1711,6 +1714,15 @@ impl App {
             WM_COMMAND
                 if w.0 & 65535 == crate::editor::SOURCE_ID && w.0 >> 16 == EN_CHANGE as usize =>
             {
+                if self
+                    .editor
+                    .as_ref()
+                    .is_some_and(crate::editor::Editor::is_code)
+                {
+                    unsafe {
+                        SetTimer(self.hwnd, 3, 220, None);
+                    }
+                }
                 self.title();
                 self.hint = None;
                 self.redraw()
@@ -1723,6 +1735,14 @@ impl App {
             }
             WM_SETCURSOR => self.cursor(),
             WM_CLOSE => self.close(),
+            WM_TIMER if w.0 == 3 => {
+                unsafe {
+                    let _ = KillTimer(self.hwnd, 3);
+                }
+                if let Some(ed) = &self.editor {
+                    ed.highlight();
+                }
+            }
             WM_TIMER if w.0 == 2 => unsafe {
                 let _ = DestroyWindow(self.hwnd);
             },

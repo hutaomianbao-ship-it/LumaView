@@ -40,8 +40,8 @@ impl App {
     }
     pub(super) fn show_text(&mut self, document: Result<Document, String>, new_file: bool) {
         self.loading = false;
-        let md = markdown_file(&self.files[self.index]);
-        match document.and_then(|doc| Editor::new(self.hwnd, doc, md, new_file, self.light)) {
+        let path = &self.files[self.index];
+        match document.and_then(|doc| Editor::new(self.hwnd, doc, path, new_file, self.light)) {
             Ok(ed) => {
                 trace(&format!(
                     "text {} {} bom={} preview={} lossy={}",
@@ -138,7 +138,7 @@ impl App {
         match old
             .doc
             .reload(manual)
-            .and_then(|doc| Editor::new(self.hwnd, doc, old.markdown, false, self.light))
+            .and_then(|doc| Editor::new(self.hwnd, doc, &self.files[self.index], false, self.light))
         {
             Ok(ed) => {
                 self.editor = Some(ed);
@@ -238,6 +238,7 @@ impl App {
             let _ = ed.toggle();
         }
         ed.markdown = markdown;
+        let restyled = ed.saved_as(&path);
         if !same {
             self.group += 1;
             self.files = vec![path.clone()];
@@ -251,7 +252,11 @@ impl App {
         trace("text saved");
         self.layout();
         self.title();
-        self.hint("已保存");
+        self.hint(if restyled.is_ok() {
+            "已保存"
+        } else {
+            "已保存，重新打开后应用代码配色"
+        });
         self.refocus();
         true
     }

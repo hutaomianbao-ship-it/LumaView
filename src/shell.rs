@@ -276,7 +276,8 @@ pub fn file_dialog(hwnd: HWND, folders: bool) -> Result<Vec<PathBuf>> {
             let images = mask(&format!("{} {}", model::PICTURES, model::MOTION));
             let videos = mask(model::CLIPS);
             let music = mask(model::MUSIC);
-            let text = mask(model::TEXT);
+            let text = mask(&format!("{} {}", model::TEXT, model::CODE));
+            let code = mask(model::CODE);
             let all = HSTRING::from(format!("{images};{videos};{music};{text}"));
             dlg.SetFileTypes(&[
                 COMDLG_FILTERSPEC {
@@ -296,8 +297,12 @@ pub fn file_dialog(hwnd: HWND, folders: bool) -> Result<Vec<PathBuf>> {
                     pszSpec: PCWSTR(music.as_ptr()),
                 },
                 COMDLG_FILTERSPEC {
-                    pszName: w!("文本文档"),
+                    pszName: w!("文本和代码"),
                     pszSpec: PCWSTR(text.as_ptr()),
+                },
+                COMDLG_FILTERSPEC {
+                    pszName: w!("代码文件"),
+                    pszSpec: PCWSTR(code.as_ptr()),
                 },
                 COMDLG_FILTERSPEC {
                     pszName: w!("所有文件"),

@@ -858,7 +858,7 @@ impl App {
         let left = dock.x;
         let right = left + w;
         let t = self.status;
-        let bar = R::new(left + 15., top + 2., w - 30., 15.);
+        let bar = R::new(left + 15., top + 8., w - 30., 15.);
         let hover = self.hitbox(Action::Seek, bar, "") || self.pressed(Action::Seek);
         let ratio = if t.length > 0. {
             (t.time / t.length).clamp(0., 1.) as f32
@@ -1267,15 +1267,25 @@ impl App {
                     c.round(R::new(r.x, r.cy() - 12., 3., 24.), 1.5, p.accent)
                 }
                 let file = &self.files[i];
+                let item_kind = if selected {
+                    Some(self.kind)
+                } else if self.kind == Kind::Doc && extension(file) == "ts" {
+                    Some(Kind::Doc)
+                } else {
+                    kind(file)
+                };
+                let code_file =
+                    item_kind == Some(Kind::Doc) && crate::code::language(file).is_some();
                 let t = R::new(r.x + 12., r.y + 10., 60., 40.);
                 c.round(t, 4., p.surface);
                 if let Some(Some(pixels)) = self.gallery.cache.get(file) {
                     c.thumbnail(t, pixels)
                 } else {
                     c.icon(
-                        match kind(file) {
+                        match item_kind {
                             Some(Kind::Movie) => '\u{e714}',
                             Some(Kind::Music) => '\u{e8d6}',
+                            Some(Kind::Doc) if code_file => '\u{e943}',
                             Some(Kind::Doc) => '\u{e8a5}',
                             _ => '\u{e91b}',
                         },
@@ -1284,9 +1294,10 @@ impl App {
                         p.muted,
                     )
                 }
-                let label = match kind(file) {
+                let label = match item_kind {
                     Some(Kind::Movie) => "视频",
                     Some(Kind::Music) => "音乐",
+                    Some(Kind::Doc) if code_file => "代码",
                     Some(Kind::Doc) => "文本",
                     Some(Kind::Animation) => "动图",
                     _ => "图片",

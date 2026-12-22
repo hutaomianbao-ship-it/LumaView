@@ -6,7 +6,9 @@ use std::{
 pub const PICTURES: &str = "jpg jpeg jpe jfif jfi png bmp dib webp tif tiff avif heic heif hif jxl jp2 j2k jpf jpx svg ico cur psd tga exr hdr dds qoi ppm pgm pbm pam pnm pcx xbm xpm wbmp jxr wdp dng cr2 cr3 nef arw orf raf rw2 pef srw";
 pub const CLIPS: &str = "mp4 mkv webm mov avi wmv flv m4v ts mts m2ts m2t mpg mpeg mpe mpv mpegts m2v m1v mxf ogv ogm 3gp 3g2 3gpp rm rmvb asf vob divx f4v hevc h264 264 h265 265 av1 ivf dav dv y4m m4s m2p vro wtv amv bik nut mod tod";
 pub const MUSIC: &str = "mp3 wav flac m4a aac ogg oga opus wma ape aif aiff aifc alac amr ac3 eac3 dts mka m4b mp2 mpc wavpack wv tak tta caf au snd dff dsf weba";
-pub const TEXT: &str = "txt md markdown mdown mkd log nfo text ini cfg conf csv tsv srt lrc vtt ass json jsonl yaml yml toml xml plist rst";
+pub const TEXT: &str =
+    "txt md markdown mdown mkd log nfo text ini cfg conf csv tsv srt lrc vtt ass plist rst";
+pub const CODE: &str = "c h cpp hpp cc hh cxx hxx inl cs csx java kt kts swift go rs dart scala vb fs lua py pyw pyi rb php js mjs cjs jsx ts cts tsx vue svelte html htm xhtml css scss sass less json jsonl jsonc json5 xml xaml yaml yml toml sql sh bash zsh ps1 r gradle glsl hlsl wgsl shader cmake";
 pub const MOTION: &str = "gif apng";
 // All window hit-testing and drawing use the same device-independent geometry.
 pub const TITLE_H: f32 = 36.;
@@ -59,10 +61,32 @@ pub fn kind(p: &Path) -> Option<Kind> {
         (CLIPS, Kind::Movie),
         (MUSIC, Kind::Music),
         (TEXT, Kind::Doc),
+        (CODE, Kind::Doc),
     ]
     .into_iter()
     .find(|(set, _)| set.split_whitespace().any(|v| v == ext))
     .map(|(_, k)| k)
+}
+// A .ts file may contain TypeScript or an MPEG transport stream.
+// Probe only when opening or grouping, never from a paint callback.
+pub fn open_kind(p: &Path) -> Option<Kind> {
+    if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("ts")) {
+        use std::io::Read;
+        let mut buf = [0u8; 1024];
+        if let Ok(n) = std::fs::File::open(p).and_then(|mut f| f.read(&mut buf)) {
+            let b = &buf[..n];
+            let video = [188, 192, 204].into_iter().any(|stride| {
+                [0, 4]
+                    .into_iter()
+                    .any(|start| (0..3).all(|i| b.get(start + i * stride) == Some(&0x47)))
+            });
+            let utf16 = b.starts_with(&[255, 254]) || b.starts_with(&[254, 255]);
+            if !video && (utf16 || !b.contains(&0)) {
+                return Some(Kind::Doc);
+            }
+        }
+    }
+    kind(p)
 }
 pub fn name(p: &Path) -> String {
     p.file_name()

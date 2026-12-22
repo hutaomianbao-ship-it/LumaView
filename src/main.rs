@@ -1,4 +1,5 @@
 #![windows_subsystem = "windows"]
+mod code;
 mod document;
 mod editor;
 mod markdown;

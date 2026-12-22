@@ -4,7 +4,8 @@
 param(
     [ValidateSet('Inspect','Register','Apply','RestoreFallbacks')][string]$Mode='Inspect',
     [string]$Folder=(Join-Path $env:LOCALAPPDATA 'Programs\LumaView'),
-    [string]$Backup=''
+    [string]$Backup='',
+    [ValidateSet('Image','Video','Music','Text','Code')][string[]]$Groups=@('Image','Video','Music','Text','Code')
 )
 $ErrorActionPreference='Stop'
 $exe=Join-Path $Folder 'LumaView.exe'
@@ -13,11 +14,12 @@ $types=[ordered]@{
     Image='jpg jpeg jpe jfif jfi png bmp dib webp tif tiff avif heic heif hif jxl jp2 j2k jpf jpx svg ico gif apng tga exr hdr dds qoi ppm pgm pbm pam pnm pcx xbm xpm wbmp jxr wdp dng cr2 cr3 nef arw orf raf rw2 pef srw'
     Video='mp4 mkv webm mov avi wmv flv m4v mts m2ts m2t mpg mpeg mpe mpv mpegts m2v m1v mxf ogv ogm 3gp 3g2 3gpp rm rmvb asf vob divx f4v hevc h264 264 h265 265 av1 ivf dav dv y4m m4s m2p vro wtv amv bik nut mod tod'
     Music='mp3 wav flac m4a aac ogg oga opus wma ape aif aiff aifc alac amr ac3 eac3 dts mka m4b mp2 mpc wavpack wv tak tta caf au snd dff dsf weba'
-    Text='txt md markdown mdown mkd text log rst plist'
+    Text='txt md markdown mdown mkd text log rst plist ini cfg conf'
+    Code='c h cpp hpp cc hh cxx hxx inl cs csx java kt kts swift go rs dart scala vb fs lua py pyw pyi rb php js mjs cjs jsx ts cts tsx vue svelte html htm xhtml css scss sass less json jsonl jsonc json5 xml xaml yaml yml toml sql sh bash zsh ps1 r gradle glsl hlsl wgsl shader cmake'
 }
-$groupName=@{Image='图片';Video='视频';Music='音乐';Text='文本文档'}
+$groupName=@{Image='图片';Video='视频';Music='音乐';Text='文本文档';Code='源代码'}
 $names=[ordered]@{}
-foreach ($group in $types.Keys) {
+foreach ($group in $Groups) {
     foreach ($ext in $types[$group].Split(' ')) {
         $names.Add(".$ext",$group)
     }
@@ -103,7 +105,7 @@ $command='"'+$exe+'" "%1"'
 $icon='"'+$exe+'",0'
 $friendly='映格 LumaView'
 Set-LumaRegistryString $caps 'ApplicationName' $friendly
-Set-LumaRegistryString $caps 'ApplicationDescription' '查看图片，播放视频和音乐，阅读、编辑文本和 Markdown 文档。'
+Set-LumaRegistryString $caps 'ApplicationDescription' '查看图片，播放视频和音乐，阅读、编辑代码、文本和 Markdown 文档。'
 Set-LumaRegistryString $caps 'ApplicationIcon' $icon
 Set-LumaRegistryString 'Software\RegisteredApplications' 'LumaView' $caps
 $app="$classes\Applications\LumaView.exe"

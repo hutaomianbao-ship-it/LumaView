@@ -1,13 +1,14 @@
 //! Native text surfaces, loaded on demand so image opens don't load RichEdit.
 //! The source control lives across preview switches, preserving undo and caret.
 use crate::{
+    code::{self, Language},
     document::{Document, MAX},
     markdown,
     model::{extension, Rect},
 };
 use std::{mem::size_of, path::Path, sync::OnceLock};
 use windows::{
-    core::w,
+    core::{w, IUnknown, Interface},
     Win32::{
         Foundation::*,
         System::LibraryLoader::{GetModuleHandleW, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32},
@@ -67,9 +68,10 @@ unsafe extern "system" fn context_proc(
     w: WPARAM,
     l: LPARAM,
     _: usize,
-    _: usize,
+    code: usize,
 ) -> LRESULT {
     match msg {
+        WM_PASTE if code != 0 => SendMessageW(hwnd, EM_PASTESPECIAL, WPARAM(13), LPARAM(0)),
         WM_RBUTTONDOWN | WM_RBUTTONUP | WM_CONTEXTMENU => DefWindowProcW(hwnd, msg, w, l),
         _ => windows::Win32::UI::Shell::DefSubclassProc(hwnd, msg, w, l),
     }
@@ -97,7 +99,7 @@ unsafe extern "system" fn stream(cookie: usize, dest: *mut u8, len: i32, count: 
     0
 }
 impl Surface {
-    fn create(parent: HWND, raw: bool) -> Result<Self, String> {
+    fn create(parent: HWND, raw: bool, code: bool) -> Result<Self, String> {
         static LIB: OnceLock<Result<(), String>> = OnceLock::new();
         LIB.get_or_init(|| unsafe {
             LoadLibraryExW(w!("msftedit.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32)
@@ -131,11 +133,11 @@ impl Surface {
         };
         let window = Self(wnd);
         unsafe {
-            windows::Win32::UI::Shell::SetWindowSubclass(wnd, Some(context_proc), 1, 0)
+            windows::Win32::UI::Shell::SetWindowSubclass(wnd, Some(context_proc), 1, code as _)
                 .ok()
                 .map_err(|e| e.to_string())?;
         }
-        if raw {
+        if raw && !code {
             window.send(EM_SETTEXTMODE, TM_PLAINTEXT.0 as _, 0);
         }
         window.send(EM_SETUNDOLIMIT, if raw { 300 } else { 0 }, 0);
@@ -183,7 +185,12 @@ impl Surface {
         }
         s
     }
-    fn theme(&self, light: bool, raw: bool) {
+    fn document(&self) -> Option<ITextDocument> {
+        let mut ptr: Option<IUnknown> = None;
+        self.send(EM_GETOLEINTERFACE, 0, &mut ptr as *mut _ as _);
+        ptr?.cast().ok()
+    }
+    fn theme(&self, light: bool, raw: bool, code: bool) {
         unsafe {
             let _ = windows::Win32::UI::Controls::SetWindowTheme(
                 self.0,
@@ -201,7 +208,14 @@ impl Surface {
         }
         let dirty = self.send(EM_GETMODIFY, 0, 0);
         let mut face = [0u16; 32];
-        for (i, u) in "Microsoft YaHei UI".encode_utf16().enumerate() {
+        for (i, u) in (if code {
+            "Consolas"
+        } else {
+            "Microsoft YaHei UI"
+        })
+        .encode_utf16()
+        .enumerate()
+        {
             face[i] = u
         }
         let style = CHARFORMATW {
@@ -262,22 +276,24 @@ pub struct Editor {
     pub zoom: usize,
     parent: HWND,
     light: bool,
+    language: Option<Language>,
 }
 impl Editor {
     pub fn new(
         parent: HWND,
         doc: Document,
-        markdown: bool,
+        path: &Path,
         new_file: bool,
         light: bool,
     ) -> Result<Self, String> {
-        let source = Surface::create(parent, true)?;
+        let markdown = markdown_file(path);
+        let language = code::language(path);
+        let source = Surface::create(parent, true, language.is_some())?;
         source.load_plain(&doc.text)?;
         if doc.binary_plist {
             source.send(EM_SETREADONLY, 1, 0);
         }
-        source.theme(light, true);
-        source.send(EM_SETEVENTMASK, 0, ENM_CHANGE as _);
+
         let mut it = Self {
             parent,
             source,
@@ -288,11 +304,91 @@ impl Editor {
             reading: false,
             preview: None,
             zoom: 100,
+            language,
         };
+        it.style(true);
+        it.source.send(EM_EMPTYUNDOBUFFER, 0, 0);
+        it.source.send(EM_SETEVENTMASK, 0, ENM_CHANGE as _);
         if markdown && it.doc.text.len() <= 2 * 1024 * 1024 {
             it.toggle()?
         }
         Ok(it)
+    }
+    pub fn is_code(&self) -> bool {
+        self.language.is_some()
+    }
+    pub fn highlight(&self) {
+        if self.is_code() {
+            self.style(false);
+        }
+    }
+    fn style(&self, theme_changed: bool) {
+        let Some(lang) = self.language else {
+            self.source.theme(self.light, true, false);
+            return;
+        };
+        let src = &self.source;
+        let Some(tom) = src.document() else {
+            if theme_changed {
+                src.theme(self.light, true, true);
+            }
+            return;
+        };
+        let spans = if src.send(WM_GETTEXTLENGTH, 0, 0) as usize <= code::LIMIT {
+            code::spans(&src.text(), lang)
+        } else {
+            vec![]
+        };
+        let dirty = src.send(EM_GETMODIFY, 0, 0);
+        let mask = src.send(EM_GETEVENTMASK, 0, 0);
+        // TOM ranges style text without selecting it. Suspend undo and EN_CHANGE
+        // while coloring so typing, scrolling and the modified flag are preserved.
+        unsafe {
+            if tom.Undo(tomSuspend.0).is_err() {
+                return;
+            }
+            src.send(EM_SETEVENTMASK, 0, 0);
+            let frozen = tom.Freeze().is_ok();
+            if theme_changed {
+                src.theme(self.light, true, true);
+            } else {
+                let base = CHARFORMATW {
+                    cbSize: size_of::<CHARFORMATW>() as _,
+                    dwMask: CFM_COLOR,
+                    crTextColor: COLORREF(if self.light { 0x35281c } else { 0xf2eae6 }),
+                    ..Default::default()
+                };
+                src.send(EM_SETCHARFORMAT, SCF_ALL as _, &base as *const _ as _);
+            }
+            for (start, end, tone) in spans {
+                let color = tone.rgb(self.light).swap_bytes() >> 8;
+                let _ = tom
+                    .Range(start, end)
+                    .and_then(|r| r.GetFont())
+                    .and_then(|f| f.SetForeColor(color as i32));
+            }
+            if frozen {
+                let _ = tom.Unfreeze();
+            }
+            let _ = tom.Undo(tomResume.0);
+            src.send(EM_SETMODIFY, dirty as _, 0);
+            src.send(EM_SETEVENTMASK, 0, mask);
+        }
+    }
+    pub fn saved_as(&mut self, path: &Path) -> Result<(), String> {
+        let language = code::language(path);
+        if self.language == language {
+            return Ok(());
+        }
+        if self.language.is_some() != language.is_some() {
+            let source = Surface::create(self.parent, true, language.is_some())?;
+            source.load_plain(&self.doc.text)?;
+            self.source = source;
+            self.source.send(EM_SETEVENTMASK, 0, ENM_CHANGE as _);
+        }
+        self.language = language;
+        self.style(true);
+        Ok(())
     }
     fn visible(&self) -> &Surface {
         if self.reading {
@@ -336,9 +432,10 @@ impl Editor {
         let window = if let Some(window) = &self.preview {
             window
         } else {
-            self.preview.insert(Surface::create(self.parent, false)?)
+            self.preview
+                .insert(Surface::create(self.parent, false, false)?)
         };
-        window.theme(self.light, false);
+        window.theme(self.light, false, false);
         window.load(body.as_bytes(), SF_RTF)?;
         window.send(EM_SETREADONLY, 1, 0);
         Ok(())
@@ -356,10 +453,98 @@ impl Editor {
     }
     pub fn theme(&mut self, light: bool) -> Result<(), String> {
         self.light = light;
-        self.source.theme(light, true);
+        self.style(true);
         if self.reading {
             self.draw_preview()?
         }
         Ok(())
+    }
+}
+
+#[test]
+fn syntax_color_and_undo() {
+    use windows::Win32::{
+        System::Com::*,
+        UI::Controls::{EM_REPLACESEL, EM_UNDO},
+    };
+    unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap();
+        let host = CreateWindowExW(
+            WINDOW_EX_STYLE::default(),
+            w!("STATIC"),
+            None,
+            WS_POPUP,
+            0,
+            0,
+            640,
+            360,
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        for (ext, text) in [
+            ("cpp", "// 中文😀\nint main() {\n    return 42;\n}\n"),
+            ("cs", "public class App {\n    string name = \"示例\";\n}"),
+            ("HTML", "<p id=\"first\">内容</p>"),
+            ("css", ".icon { color: #123abc; }"),
+            ("json", "{\"name\":\"示例\", \"count\": 12}"),
+            ("ts", "const x: number = 12;"),
+        ] {
+            let path =
+                std::env::temp_dir().join(format!("lumaview-{}-test.{ext}", std::process::id()));
+            let bytes = text.replace('\n', "\r\n");
+            std::fs::write(&path, &bytes).unwrap();
+            assert_eq!(
+                crate::model::open_kind(&path),
+                Some(crate::model::Kind::Doc)
+            );
+            let mut ed = Editor::new(
+                host,
+                Document::load(&path, None).unwrap(),
+                &path,
+                false,
+                false,
+            )
+            .unwrap();
+            assert_eq!(ed.text(), text);
+            let tom = ed.source.document().unwrap();
+            for light in [false, true] {
+                if light {
+                    ed.theme(true).unwrap();
+                }
+                assert!(!ed.dirty());
+                let spans = code::spans(text, ed.language.unwrap());
+                assert!(!spans.is_empty());
+                for (a, b, tone) in spans {
+                    let color = tom
+                        .Range(a, b)
+                        .unwrap()
+                        .GetFont()
+                        .unwrap()
+                        .GetForeColor()
+                        .unwrap();
+                    assert_eq!(
+                        color as u32,
+                        tone.rgb(light).swap_bytes() >> 8,
+                        "{ext} {a}..{b}"
+                    );
+                }
+            }
+            ed.source.send(EM_SETSEL, 0, 0);
+            ed.source.send(EM_REPLACESEL, 1, w!("test ").as_ptr() as _);
+            ed.highlight();
+            assert!(ed.dirty());
+            assert_eq!(ed.text(), format!("test {text}"));
+            assert_ne!(ed.source.send(EM_UNDO, 0, 0), 0);
+            assert_eq!(ed.text(), text);
+            let source = ed.text();
+            ed.doc.save(&path, &source, true, false).unwrap();
+            assert_eq!(std::fs::read(&path).unwrap(), bytes.as_bytes());
+            std::fs::remove_file(path).unwrap();
+        }
+        DestroyWindow(host).unwrap();
+        CoUninitialize();
     }
 }
