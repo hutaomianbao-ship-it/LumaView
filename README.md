@@ -8,13 +8,25 @@
 
 ## 界面预览
 
+[深色模式](#深色模式) · [日间模式](#日间模式)　｜　点击截图可查看大图。
+
+### 深色模式
+
 | 图片 · 原图缩放与局部导航 | 视频 · 倍速播放与画面填充 |
 | :--- | :--- |
 | [![放大至 100% 的图片，左上角显示当前位置](docs/screenshots/photo.png)](docs/screenshots/photo.png) | [![视频播放界面与悬浮进度条](docs/screenshots/video.png)](docs/screenshots/video.png) |
 | **音乐 · 专辑封面与播放控制** | **文本 · Markdown 阅读与编辑** |
-| [![音乐播放界面与曲目信息](docs/screenshots/music.png)](docs/screenshots/music.png) | [![浅色主题下的 Markdown 预览和编辑按钮](docs/screenshots/text.png)](docs/screenshots/text.png) |
+| [![音乐播放界面与曲目信息](docs/screenshots/music.png)](docs/screenshots/music.png) | [![ Markdown 预览和编辑按钮](docs/screenshots/text-dark.png)](docs/screenshots/text-dark.png) |
 
-点击截图可查看大图。截图来自 v1.4.14，使用项目内置插画和示例文件。
+### 日间模式
+
+| 图片 · 原图缩放与局部导航 | 视频 · 倍速播放与画面填充 |
+| :--- | :--- |
+| [![放大至 100% 的图片，左上角显示当前位置](docs/screenshots/photo-light.png)](docs/screenshots/photo-light.png) | [![视频播放界面与悬浮进度条](docs/screenshots/video-light.png)](docs/screenshots/video-light.png) |
+| **音乐 · 专辑封面与播放控制** | **文本 · Markdown 阅读与编辑** |
+| [![音乐播放界面与曲目信息](docs/screenshots/music-light.png)](docs/screenshots/music-light.png) | [![ Markdown 预览和编辑按钮](docs/screenshots/text.png)](docs/screenshots/text.png) |
+
+截图来自 v1.4.14，使用项目内置插画和示例文件。
 
 [看图](#看图) · [看视频](#看视频) · [听音乐](#听音乐) · [阅读与编辑文本](#阅读与编辑文本) · [快捷键](#快捷键) · [构建和验证](#构建和验证)
 
