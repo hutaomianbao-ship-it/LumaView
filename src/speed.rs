@@ -275,7 +275,7 @@ impl App {
             drop(menu);
             self.tip = false;
             self.last_move = Instant::now();
-            if self.window_tools() {
+            if self.window_tools() && self.tools.dock.is_some() {
                 self.reveal_window_tools();
             }
             if self.edge_controls() {

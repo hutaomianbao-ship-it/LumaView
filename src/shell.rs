@@ -25,6 +25,7 @@ use windows::{
 };
 
 pub const MOUSE_LEAVE: u32 = 0x02a3;
+pub const DOC_MOTION: u32 = WM_APP + 3;
 pub const PICK: u32 = WM_APP + 1;
 pub const POPUP_PAINT: u32 = WM_APP + 2;
 thread_local! {
@@ -247,7 +248,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
         WM_MOVE | WM_RBUTTONDOWN | WM_CONTEXTMENU | WM_SIZE | WM_KEYDOWN | WM_KEYUP
         | WM_COMMAND | WM_SETFOCUS | WM_KILLFOCUS | WM_LBUTTONDOWN | WM_LBUTTONUP
         | WM_LBUTTONDBLCLK | WM_MOUSEMOVE | WM_MOUSEWHEEL | WM_CAPTURECHANGED | MOUSE_LEAVE
-        | WM_TIMER | WM_DROPFILES | WM_CLOSE | WM_APP | PICK | POPUP_PAINT => {}
+        | WM_TIMER | WM_DROPFILES | WM_CLOSE | WM_APP | PICK | DOC_MOTION | POPUP_PAINT => {}
         _ => return DefWindowProcW(hwnd, msg, w, l),
     }
     dispatch(msg, w, l);

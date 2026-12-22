@@ -71,6 +71,27 @@ unsafe extern "system" fn context_proc(
     code: usize,
 ) -> LRESULT {
     match msg {
+        WM_MOUSEMOVE if w.0 & 1 == 0 => {
+            // RichEdit owns mouse input over the body. Forward only position
+            // for the dock; preserve native selection, editing and the I-beam.
+            if let Ok(parent) = GetParent(hwnd) {
+                let (x, y) = crate::shell::point(l);
+                let mut pt = POINT { x, y };
+                windows::Win32::Graphics::Gdi::MapWindowPoints(
+                    hwnd,
+                    parent,
+                    std::slice::from_mut(&mut pt),
+                );
+                let mapped = (pt.x as u16 as u32) | ((pt.y as u16 as u32) << 16);
+                let _ = PostMessageW(
+                    parent,
+                    crate::shell::DOC_MOTION,
+                    WPARAM(0),
+                    LPARAM(mapped as _),
+                );
+            }
+            windows::Win32::UI::Shell::DefSubclassProc(hwnd, msg, w, l)
+        }
         WM_PASTE if code != 0 => SendMessageW(hwnd, EM_PASTESPECIAL, WPARAM(13), LPARAM(0)),
         WM_RBUTTONDOWN | WM_RBUTTONUP | WM_CONTEXTMENU => DefWindowProcW(hwnd, msg, w, l),
         _ => windows::Win32::UI::Shell::DefSubclassProc(hwnd, msg, w, l),

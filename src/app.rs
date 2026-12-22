@@ -265,17 +265,13 @@ impl App {
         )
     }
     fn edge_controls(&self) -> bool {
-        self.full() || self.clean
+        (self.full() || self.clean) && self.kind != Kind::Doc
     }
     fn window_tools(&self) -> bool {
-        !self.edge_controls()
-            && self.active()
-            && (self.photo() || self.kind == Kind::Movie)
-            && self.panel.is_none()
-            && self.error.is_none()
+        !self.edge_controls() && self.active() && self.error.is_none()
     }
     fn navigator(&self) -> Option<Navigator> {
-        if !self.window_tools() || self.loading || self.picture.is_none() {
+        if !self.window_tools() || self.panel.is_some() || self.loading || self.picture.is_none() {
             return None;
         }
         Navigator::new(
@@ -292,7 +288,7 @@ impl App {
         }
     }
     fn over_dock(&self) -> bool {
-        self.dock_rect().contains(self.mouse.0, self.mouse.1)
+        crate::overlay::near_dock(self.dock_rect(), self.mouse, self.h)
     }
     fn window_pending(&self) -> bool {
         self.window_tools()
@@ -308,23 +304,27 @@ impl App {
         self.timer();
     }
     fn bars(&self) -> Bars {
-        if self.edge_controls()
-            && self.kind != Kind::Doc
-            && self.panel.is_none()
-            && self.error.is_none()
-        {
-            self.overlay.bars
-        } else if self.window_tools() && self.tools.dock.is_none() {
-            Bars::Title
-        } else {
+        if !self.active() || self.error.is_some() {
+            return Bars::Both;
+        }
+        if self.edge_controls() {
+            if self.panel.is_none() {
+                return self.overlay.bars;
+            }
+            if self.overlay.bars.dock() {
+                Bars::Both
+            } else {
+                Bars::Title
+            }
+        } else if self.tools.dock.is_some() {
             Bars::Both
+        } else {
+            Bars::Title
         }
     }
     fn auto_hide(&self) -> bool {
         self.edge_controls()
             && self.popup.is_none()
-            && self.kind != Kind::Doc
-            && self.panel.is_none()
             && self.error.is_none()
             && self.focus == Action::None
             && self.drag.is_none()
@@ -344,11 +344,12 @@ impl App {
             0.
         };
         let top = if self.bars().title() { TITLE_H } else { 0. };
-        let bottom = if self.active() && (self.kind == Kind::Doc || self.music()) {
-            self.dock_rect().h + DOCK_GAP + 4.
-        } else {
-            0.
-        };
+        let bottom =
+            if self.active() && ((self.kind == Kind::Doc && self.bars().dock()) || self.music()) {
+                self.dock_rect().h + DOCK_GAP + 4.
+            } else {
+                0.
+            };
         Rect::new(
             if self.panel == Some(Panel::Files) {
                 side
@@ -363,13 +364,12 @@ impl App {
     // Clip the mpv child when the transport is visible. Keep its render surface
     // and the photo transform fixed so the image never shifts as controls hide.
     fn media_view(&self) -> Rect {
-        if self.edge_controls()
-            && self.kind != Kind::Doc
-            && self.panel.is_none()
-            && self.error.is_none()
-        {
+        if self.edge_controls() && self.panel.is_none() && self.error.is_none() {
             Rect::new(0., 0., self.w, self.h)
-        } else if self.window_tools() {
+        } else if self.window_tools()
+            && self.panel.is_none()
+            && (self.photo() || self.kind == Kind::Movie)
+        {
             Rect::new(0., TITLE_H, self.w, (self.h - TITLE_H).max(1.))
         } else {
             self.view()
@@ -544,7 +544,7 @@ impl App {
         self.status = Status::default();
         self.picture = None;
         self.camera = Camera::default();
-        self.tools = WindowTools::default();
+        self.tools.file_changed(Instant::now());
         self.waiting_for_paint = false;
         self.pending_jump = 0.;
         self.error = None;
@@ -564,6 +564,12 @@ impl App {
         if i >= self.files.len() {
             return;
         }
+        let previous_edge = self.edge_controls();
+        let visible = if previous_edge {
+            self.overlay.bars.dock()
+        } else {
+            self.tools.dock.is_some()
+        };
         self.reset();
         self.index = i;
         self.loading = true;
@@ -572,8 +578,18 @@ impl App {
         if !self.photo() && self.kind != Kind::Movie {
             self.clean = false;
         }
-        if self.window_tools() {
-            self.reveal_window_tools()
+        // Mixed lists can switch between a fullscreen media surface and
+        // a native text editor. Carry the actual dock state across that boundary.
+        if previous_edge != self.edge_controls() {
+            if self.edge_controls() {
+                self.overlay.hide(self.mouse);
+                if visible {
+                    self.overlay.bars = Bars::Dock;
+                    self.overlay.input(self.mouse, Instant::now());
+                }
+            } else {
+                self.tools.dock = visible.then(Instant::now);
+            }
         }
         trace(&format!("open {} {:?}", self.id, self.kind));
         if self.kind == Kind::Doc {
@@ -652,6 +668,7 @@ impl App {
         self.kind = Kind::Photo;
         self.clean = false;
         self.overlay = Overlay::default();
+        self.tools = WindowTools::default();
         let _ = self.photos.send(Job::Clear);
         self.title();
         self.layout()
@@ -699,9 +716,6 @@ impl App {
                             self.error = Some("无法读取此 SVG 文件。".into())
                         }
                         Err(k) => self.open_player(k),
-                    }
-                    if self.window_tools() {
-                        self.reveal_window_tools();
                     }
                     self.layout()
                 }
@@ -753,9 +767,6 @@ impl App {
                             "loaded {} {}x{} {:.3}",
                             id, status.w, status.h, status.length
                         ));
-                        if self.window_tools() {
-                            self.reveal_window_tools();
-                        }
                         self.layout()
                     } else if self.bars().dock() && self.timed() {
                         self.redraw()
@@ -826,9 +837,6 @@ impl App {
         self.tip = false;
         self.hits.clear();
         self.overlay.hide(self.mouse);
-        if !self.clean {
-            self.reveal_window_tools();
-        }
         trace(&format!("clean window {}", self.clean));
         self.layout();
         self.cursor();
@@ -855,9 +863,7 @@ impl App {
         } else {
             Action::None
         };
-        if self.window_tools() {
-            self.reveal_window_tools()
-        }
+        self.tools = WindowTools::default();
         self.update_window();
         // Nested WM_SIZE and WM_PAINT are queued while the app is borrowed.
         // Present before restoring DWM transitions or calling the taskbar.
@@ -1007,19 +1013,11 @@ impl App {
                     Panel::Files
                 };
                 self.panel = (self.panel != Some(panel)).then_some(panel);
-                self.overlay.hide(self.mouse);
-                if self.window_tools() {
-                    self.reveal_window_tools();
-                }
                 self.reveal_active();
                 self.layout()
             }
             PanelClose => {
                 self.panel = Option::None;
-                self.overlay.hide(self.mouse);
-                if self.window_tools() {
-                    self.reveal_window_tools();
-                }
                 self.layout()
             }
             Item(i) if self.confirm_edits() => self.select(i),
@@ -1057,16 +1055,6 @@ impl App {
             Fill if self.active() && self.kind == Kind::Movie && self.error.is_none() => {
                 self.opt.fill = !self.opt.fill;
                 self.send(Cmd::Fill(self.opt.fill));
-                if self.window_tools() {
-                    self.reveal_window_tools();
-                } else if self.edge_controls() && self.panel.is_none() {
-                    self.overlay.input(self.mouse, Instant::now());
-                    self.overlay.bars = if self.overlay.bars.title() {
-                        Bars::Both
-                    } else {
-                        Bars::Dock
-                    };
-                }
                 self.layout()
             }
             Repeat => {
@@ -1392,6 +1380,7 @@ impl App {
         let m = (x as f32 / self.d, y as f32 / self.d);
         let old_side = self.visible_side();
         let moved = self.mouse != m;
+        let was_near = self.over_dock();
         self.mouse = m;
         if moved || msg != WM_MOUSEMOVE {
             self.last_move = Instant::now();
@@ -1404,12 +1393,15 @@ impl App {
             }
             if self.edge_controls() {
                 if msg == WM_MOUSEMOVE && self.auto_hide() {
-                    self.overlay.motion(m, self.h, self.last_move);
+                    self.overlay.motion(m, self.over_dock(), self.last_move);
                 } else {
                     self.overlay.input(m, self.last_move);
                 }
             } else if self.window_tools() && self.drag.is_none() && msg == WM_MOUSEMOVE {
-                if self.tools.motion(m.1, self.h, self.last_move) {
+                if self
+                    .tools
+                    .motion(was_near, self.over_dock(), self.last_move)
+                {
                     self.layout();
                 }
                 if self
@@ -1781,6 +1773,23 @@ impl App {
                     self.redraw();
                 }
             }
+            shell::DOC_MOTION
+                if self.kind == Kind::Doc && self.popup.is_none() && self.drag.is_none() =>
+            {
+                let (x, y) = shell::point(l);
+                let was_near = self.over_dock();
+                self.mouse = (x as f32 / self.d, y as f32 / self.d);
+                self.hot = Action::None;
+                if self
+                    .tools
+                    .motion(was_near, self.over_dock(), Instant::now())
+                {
+                    self.layout();
+                }
+                if self.window_pending() {
+                    self.timer();
+                }
+            }
             WM_CONTEXTMENU if self.drag.is_none() => self.context_menu(l),
             WM_MOUSEWHEEL => self.wheel(w, l),
             WM_MOUSEMOVE if self.drag.is_some() && w.0 & 1 == 0 => {}
@@ -1790,7 +1799,7 @@ impl App {
             shell::MOUSE_LEAVE if self.drag.is_none() => {
                 // Disabled mpv children can report a leave while the mouse is
                 // still over the viewer. Only a real departure cancels dwell.
-                if self.edge_controls() {
+                if self.edge_controls() || self.front() {
                     // An unavailable pointer (e.g. the desktop was locked) is
                     // not evidence that it has actually crossed a window edge.
                     let Some(p) = shell::cursor_point(self.hwnd, self.d) else {
@@ -1799,6 +1808,9 @@ impl App {
                     if Rect::new(0., 0., self.w, self.h).contains(p.0, p.1) {
                         return;
                     }
+                }
+                if self.window_tools() && self.over_dock() {
+                    self.tools.motion(true, false, Instant::now());
                 }
                 self.overlay.leave(Instant::now());
                 if self.window_tools() || self.auto_hide() {

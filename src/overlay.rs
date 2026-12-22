@@ -4,6 +4,13 @@ use std::time::{Duration, Instant};
 
 type Point = (f32, f32);
 const EDGE: f32 = 40.;
+const DOCK_DELAY: Duration = Duration::from_millis(550);
+
+/// Include the small gap below the dock and a margin around controls, but not
+/// the distant bottom corners used to navigate between files.
+pub fn near_dock(dock: crate::model::Rect, (x, y): Point, height: f32) -> bool {
+    x >= dock.x - 16. && x < dock.x + dock.w + 16. && y >= dock.y - 14. && y < height
+}
 const REARM: f32 = 18.;
 const SLOP: f32 = 5.;
 const DWELL: Duration = Duration::from_millis(360);
@@ -36,6 +43,7 @@ pub struct Overlay {
     // auto-hide, button release, or a pan ending near the edge.
     parked: Option<Point>,
     departed: Option<Instant>,
+    dock_exit: Option<Instant>,
 }
 
 fn distance(a: Point, b: Point) -> f32 {
@@ -53,6 +61,7 @@ impl Overlay {
     pub fn input(&mut self, point: Point, now: Instant) {
         self.last_point = Some(point);
         self.last_input = Some(now);
+        self.dock_exit = None;
         self.parked = Some(point);
         self.departed = None;
         self.dwell = None;
@@ -73,6 +82,7 @@ impl Overlay {
     }
     pub fn leave(&mut self, now: Instant) {
         if self.bars.dock() {
+            self.dock_exit = Some(now);
             self.last_input = Some(now);
         }
         self.dwell = None;
@@ -80,7 +90,14 @@ impl Overlay {
         self.parked = None;
         self.departed = None;
     }
-    pub fn motion(&mut self, point: Point, height: f32, now: Instant) {
+    pub fn motion(&mut self, point: Point, near: bool, now: Instant) {
+        if self.bars.dock() {
+            if near {
+                self.dock_exit = None;
+            } else {
+                self.dock_exit.get_or_insert(now);
+            }
+        }
         // Even a one-pixel exit from a hovered dock starts a fresh timeout.
         if self.bars.dock() || self.last_point.is_none_or(|p| distance(p, point) > SLOP) {
             self.last_point = Some(point);
@@ -102,7 +119,7 @@ impl Overlay {
         }
         let edge = if point.1 < EDGE && !self.bars.title() {
             Bars::Title
-        } else if point.1 >= height - EDGE && !self.bars.dock() {
+        } else if near && !self.bars.dock() {
             Bars::Dock
         } else {
             self.dwell = None;
@@ -132,9 +149,16 @@ impl Overlay {
                 return;
             }
         }
-        if self
-            .last_input
-            .is_some_and(|t| now.duration_since(t) >= IDLE)
+        if (self.bars.dock()
+            && !over_dock
+            && self
+                .dock_exit
+                .or(self.last_input)
+                .is_some_and(|t| now.saturating_duration_since(t) >= DOCK_DELAY))
+            || (!self.bars.dock()
+                && self
+                    .last_input
+                    .is_some_and(|t| now.saturating_duration_since(t) >= IDLE))
         {
             // A video clip resize may have reported a single synthetic move
             // just after the bar appeared. Preserve the last intentional
@@ -159,15 +183,20 @@ impl WindowTools {
         self.dock = Some(now);
     }
 
-    pub fn motion(&mut self, y: f32, height: f32, now: Instant) -> bool {
-        if y < height - 76. || y >= height {
-            return false;
+    pub fn file_changed(&mut self, now: Instant) {
+        self.map = None;
+        // Refresh the exit grace period only for a dock that was already visible.
+        if self.dock.is_some() {
+            self.reveal(now);
         }
-        let show = self.dock.is_none();
-        self.reveal(now);
+    }
+    pub fn motion(&mut self, was_near: bool, near: bool, now: Instant) -> bool {
+        let show = near && self.dock.is_none();
+        if near || (was_near && self.dock.is_some()) {
+            self.reveal(now);
+        }
         show
     }
-
     /// Keep a hovered control usable and stop polling when nothing can expire.
     pub fn pending(&self, over_dock: bool, over_map: bool) -> bool {
         (self.dock.is_some() && !over_dock) || (self.map.is_some() && !over_map)
@@ -175,9 +204,12 @@ impl WindowTools {
 
     pub fn expire(&mut self, now: Instant, over_dock: bool, over_map: bool) -> bool {
         let mut changed = false;
-        for (time, held) in [(&mut self.dock, over_dock), (&mut self.map, over_map)] {
+        for (time, held, delay) in [
+            (&mut self.dock, over_dock, DOCK_DELAY),
+            (&mut self.map, over_map, IDLE),
+        ] {
             if let Some(t) = *time {
-                if !held && now.saturating_duration_since(t) >= IDLE {
+                if !held && now.saturating_duration_since(t) >= delay {
                     *time = None;
                     changed = true;
                 }
@@ -192,6 +224,37 @@ mod window_tests {
     use super::*;
 
     #[test]
+    fn navigation_preserves_dock_and_clears_only_the_photo_map() {
+        let t = Instant::now();
+        let mut ui = WindowTools::default();
+        for _ in 0..4 {
+            ui.map = Some(t);
+            ui.file_changed(t);
+            assert!(ui.dock.is_none() && ui.map.is_none());
+        }
+        assert!(ui.motion(false, true, t));
+        for i in 1..5 {
+            ui.file_changed(t + IDLE * i);
+            assert!(!ui.expire(t + IDLE * (i + 1), true, false));
+            assert!(ui.dock.is_some());
+        }
+        let away = t + IDLE * 9;
+        ui.motion(true, false, away);
+        ui.motion(false, false, away + DOCK_DELAY / 2);
+        assert!(!ui.expire(away + DOCK_DELAY / 2, false, false));
+        assert!(ui.expire(away + DOCK_DELAY, false, false));
+        ui.file_changed(away + IDLE);
+        assert!(ui.dock.is_none());
+    }
+    #[test]
+    fn approach_the_controls_not_the_whole_bottom_edge() {
+        let dock = crate::model::Rect::new(200., 640., 400., 60.);
+        assert!(near_dock(dock, (400., 630.), 712.));
+        assert!(near_dock(dock, (400., 710.), 712.));
+        assert!(!near_dock(dock, (10., 675.), 712.));
+        assert!(!near_dock(dock, (400., 350.), 712.));
+    }
+    #[test]
     fn window_tools_wait_while_hovered_and_hide_independently() {
         let start = Instant::now();
         let mut ui = WindowTools::default();
@@ -201,9 +264,9 @@ mod window_tests {
         assert!(!ui.pending(true, true));
         assert!(ui.expire(start + IDLE, false, true));
         assert!(ui.dock.is_none() && ui.map.is_some());
-        assert!(!ui.motion(300., 450., start + IDLE));
-        assert!(ui.motion(396., 450., start + IDLE));
-        assert!(!ui.motion(397., 450., start + IDLE));
+        assert!(!ui.motion(false, false, start + IDLE));
+        assert!(ui.motion(false, true, start + IDLE));
+        assert!(!ui.motion(true, true, start + IDLE));
         assert!(ui.expire(start + IDLE, false, false));
         assert!(ui.map.is_none() && ui.dock.is_some());
         assert!(ui.expire(start + IDLE * 2, false, false));
@@ -220,7 +283,7 @@ mod tests {
         let mut o = Overlay::default();
         let t = Instant::now();
         let p = (600., H - 13.);
-        o.motion(p, H, t);
+        o.motion(p, true, t);
         o.tick(p, t + DWELL, true);
         assert_eq!(o.bars, Bars::Dock);
         for i in 1..=3 {
@@ -232,13 +295,29 @@ mod tests {
         }
         let leave = t + IDLE * 5;
         let outside = (600., H - 11.);
-        o.motion(outside, H, leave);
+        o.motion(outside, false, leave);
         assert!(o.pending(false));
-        o.tick(outside, leave + IDLE / 2, false);
+        o.tick(outside, leave + DOCK_DELAY / 2, false);
         assert_eq!(o.bars, Bars::Dock);
         o.tick(outside, leave + IDLE, false);
         assert_eq!(o.bars, Bars::Hidden);
         o.file_changed(outside, leave + IDLE * 2);
+        assert_eq!(o.bars, Bars::Hidden);
+    }
+    #[test]
+    fn distant_motion_does_not_keep_fullscreen_dock_open() {
+        let t = Instant::now();
+        let mut o = Overlay::default();
+        let edge = (500., 700.);
+        o.motion(edge, true, t);
+        o.tick(edge, t + DWELL, true);
+        assert_eq!(o.bars, Bars::Dock);
+        let away = t + DWELL + IDLE;
+        o.motion((500., 400.), false, away);
+        o.motion((620., 320.), false, away + DOCK_DELAY / 2);
+        o.tick((620., 320.), away + DOCK_DELAY, false);
+        assert_eq!(o.bars, Bars::Hidden);
+        o.file_changed((620., 320.), away + IDLE);
         assert_eq!(o.bars, Bars::Hidden);
     }
     #[test]
@@ -274,7 +353,7 @@ mod tests {
         for i in 0..=50 {
             let p = (970. + (i % 4) as f32, 700.);
             let now = t + Duration::from_millis(i * 100);
-            o.motion(p, H, now);
+            o.motion(p, true, now);
             o.tick(p, now, false);
             assert_eq!(o.bars, Bars::Hidden);
             assert!(o.cursor_hidden());
@@ -287,14 +366,14 @@ mod tests {
         let t = Instant::now();
         let middle = (500., 300.);
         o.hide(middle);
-        o.motion((500., 12.), H, t);
-        o.motion(middle, H, t + DWELL / 2);
+        o.motion((500., 12.), false, t);
+        o.motion(middle, false, t + DWELL / 2);
         o.tick(middle, t + DWELL, false);
         assert_eq!(o.bars, Bars::Hidden);
         for i in 1..=10 {
             let now = t + DWELL + Duration::from_millis(100 * i);
             let p = (500. + i as f32 * 20., 15.);
-            o.motion(p, H, now);
+            o.motion(p, false, now);
             o.tick(p, now, false);
             assert_eq!(o.bars, Bars::Hidden);
         }
@@ -308,7 +387,7 @@ mod tests {
             let mut o = Overlay::default();
             let t = Instant::now();
             o.hide((300., 300.));
-            o.motion(point, H, t);
+            o.motion(point, bar == Bars::Dock, t);
             o.tick(point, t + DWELL - Duration::from_millis(1), false);
             assert_eq!(o.bars, Bars::Hidden);
             o.tick(point, t + DWELL, false);
@@ -316,10 +395,10 @@ mod tests {
             o.tick(point, t + DWELL + IDLE, false);
             assert!(o.cursor_hidden());
             assert!(!o.pending(false));
-            o.motion((310., point.1), H, t + IDLE * 2);
+            o.motion((310., point.1), bar == Bars::Dock, t + IDLE * 2);
             o.tick(point, t + IDLE * 2 + DWELL, false);
             assert_eq!(o.bars, Bars::Hidden);
-            o.motion((340., point.1), H, t + IDLE * 3);
+            o.motion((340., point.1), bar == Bars::Dock, t + IDLE * 3);
             o.tick(point, t + IDLE * 3 + DWELL, false);
             assert_eq!(o.bars, bar)
         }
@@ -330,8 +409,8 @@ mod tests {
         let now = Instant::now();
         let edge = (120., 710.);
         o.hide(edge);
-        o.motion((350., 310.), H, now);
-        o.motion((122., 712.), H, now + Duration::from_millis(20));
+        o.motion((350., 310.), false, now);
+        o.motion((122., 712.), true, now + Duration::from_millis(20));
         o.tick(edge, now + DWELL * 2, false);
         assert_eq!(o.bars, Bars::Hidden);
     }
@@ -341,12 +420,12 @@ mod tests {
         let now = Instant::now();
         let edge = (400., 706.);
         let middle = (850., 171.);
-        o.motion(edge, H, now);
+        o.motion(edge, true, now);
         o.tick(edge, now + DWELL, false);
         assert_eq!(o.bars, Bars::Dock);
-        o.motion(middle, H, now + DWELL + Duration::from_millis(4));
+        o.motion(middle, false, now + DWELL + Duration::from_millis(4));
         o.tick(middle, now + DWELL + IDLE * 2, false);
-        o.motion((401., 707.), H, now + DWELL + IDLE * 3);
+        o.motion((401., 707.), true, now + DWELL + IDLE * 3);
         o.tick((401., 707.), now + DWELL * 2 + IDLE * 3, false);
         assert_eq!(o.bars, Bars::Hidden);
     }
@@ -355,9 +434,9 @@ mod tests {
         let mut o = Overlay::default();
         let t = Instant::now();
         let p = (100., 710.);
-        o.motion(p, H, t);
+        o.motion(p, true, t);
         o.input(p, t + DWELL / 2);
-        o.motion((102., 712.), H, t + DWELL);
+        o.motion((102., 712.), true, t + DWELL);
         o.tick(p, t + DWELL * 2, false);
         assert_eq!(o.bars, Bars::Hidden);
     }

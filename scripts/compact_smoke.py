@@ -46,6 +46,7 @@ def controls(win, video=False):
     center = win.region()
     assert len(set(center)) > 3, "PrintWindow did not return an image"
     area = lambda: viewport(win, w/2, h - (33 if video else 32)*d, 14)
+    move(win, w//2, h-63*d, .23)
     bar = area()
     move(win,w//2,h//2,2.14)
     hidden = area()

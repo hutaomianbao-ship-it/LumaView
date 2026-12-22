@@ -228,6 +228,11 @@ impl App {
                     "ready {} {}x{}",
                     self.id, self.status.w, self.status.h
                 ));
+                trace(if self.bars().dock() {
+                    "ready dock visible"
+                } else {
+                    "ready dock hidden"
+                });
                 self.drawn = true
             }
         } else {
