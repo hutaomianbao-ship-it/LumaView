@@ -28,8 +28,10 @@ def check(win, child=0, select=False, snapshot=None):
     left, top, right, bottom = window_rect(h)
     assert abs(right-left-222*win.d) <= 1
     assert USER.IsWindowVisible(h)
-    if child:
-        assert abs(bottom-top-261*win.d) <= 1, "selection missing"
+    if child or select:
+        # Selecting text adds a row, as does Clean for windowed images/video.
+        # The optional Xiaomi action has a 32 DIP row and a 9 DIP separator.
+        assert any(abs(bottom-top-n*win.d) <= 1 for n in (220, 261)), bottom-top
     win.key(36)
     win.key(40)
     win.key(40)
@@ -38,7 +40,8 @@ def check(win, child=0, select=False, snapshot=None):
     if select:
         pos = wt.POINT()
         assert USER.ClientToScreen(win.h, c.byref(pos))
-        win.click_at(left-pos.x+64*win.d, top-pos.y+135*win.d)
+        # Fullscreen is always above Clean, Open and Folder.
+        win.click_at(left-pos.x+64*win.d, bottom-pos.y-126*win.d)
     else:
         win.key(27)
     assert not USER.IsWindow(h)

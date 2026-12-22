@@ -3,6 +3,7 @@ mod code;
 mod document;
 mod editor;
 mod markdown;
+mod midrop;
 mod model;
 mod mpv;
 mod music;

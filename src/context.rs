@@ -54,7 +54,41 @@ fn copy(hwnd: HWND, path: &Path, as_file: bool) -> windows::core::Result<()> {
     }
 }
 
+fn add_file_actions(rows: &mut Vec<Row>, selection: bool, share: bool) {
+    use Command::*;
+    let mut add = |cmd, icon, label, key, group| Row::push(rows, cmd, icon, label, key, group);
+    add(File, '\u{e8c8}', "复制当前文件", "", false);
+    add(PathText, '\u{e71b}', "复制文件路径", "", false);
+    if selection {
+        add(Selection, '\u{e8c1}', "复制选中文字", "Ctrl+C", false);
+    }
+    if share {
+        add(MiDrop, '\u{e8ea}', "使用小米互传发送到手机", "", true);
+    }
+}
+
+#[test]
+fn optional_share_action_and_separator() {
+    use Command::*;
+    let mut rows = Vec::new();
+    add_file_actions(&mut rows, true, false);
+    assert!(rows.iter().map(|r| r.cmd).eq([File, PathText, Selection]));
+    assert!(rows.iter().all(|r| !r.group));
+    rows.clear();
+    add_file_actions(&mut rows, false, true);
+    assert!(rows.iter().map(|r| r.cmd).eq([File, PathText, MiDrop]));
+    assert!(rows[2].group);
+}
+
 impl App {
+    fn share_error(&mut self, message: &str) {
+        if self.editor.is_some() {
+            self.warn_text(message)
+        } else {
+            self.hint(message)
+        }
+    }
+
     fn copy_current(&mut self, as_file: bool) {
         if self.editor.as_ref().is_some_and(|ed| ed.new_file) {
             self.hint("请先保存新文档，再复制文件或路径");
@@ -98,15 +132,15 @@ impl App {
             return;
         }
         let mut rows = Vec::new();
+        if self.active() {
+            let selection = self.editor.as_ref().is_some_and(|ed| ed.has_selection());
+            let share =
+                !self.editor.as_ref().is_some_and(|ed| ed.new_file) && crate::midrop::installed();
+            add_file_actions(&mut rows, selection, share);
+        }
         let mut add =
             |cmd, icon, label, key, group| Row::push(&mut rows, cmd, icon, label, key, group);
         if self.active() {
-            add(File, '\u{e8c8}', "复制当前文件", "", false);
-            add(PathText, '\u{e71b}', "复制文件路径", "", false);
-            if self.editor.as_ref().is_some_and(|ed| ed.has_selection()) {
-                add(Selection, '\u{e8c1}', "复制选中文字", "Ctrl+C", false);
-            }
-            add(MiDrop, '\u{e8ea}', "使用小米互传发送到手机", "", true);
             add(
                 Full,
                 if self.full() { '\u{e73f}' } else { '\u{e740}' },
@@ -172,21 +206,23 @@ impl App {
                     .as_ref()
                     .is_some_and(|ed| ed.new_file || ed.dirty())
                 {
-                    self.hint("请先保存文档，再使用小米互传");
+                    self.share_error("请先保存文档，再使用小米互传");
                     return;
                 }
                 let Some(path) = self.files.get(self.index) else {
                     return;
                 };
                 if !path.is_file() {
-                    self.hint("原文件已移动或无法访问");
+                    self.share_error("原文件已移动或无法访问");
                     return;
                 }
-                let result = midrop(path)
-                    .and_then(|(command, items)| unsafe { command.Invoke(&items, None) });
-                if let Err(e) = result {
-                    trace(&format!("MiDrop {e}"));
-                    self.hint("无法启动小米互传，请检查小米互联服务");
+                match crate::midrop::send(path) {
+                    Ok(true) => {}
+                    Ok(false) => self.share_error("小米互传暂不可用，请检查小米互联服务"),
+                    Err(e) => {
+                        trace(&format!("MiDrop {e}"));
+                        self.share_error("无法启动小米互传，请检查小米互联服务");
+                    }
                 }
             }
         }
@@ -239,47 +275,6 @@ impl Row {
     }
 }
 pub(super) const WIDTH: f32 = 222.;
-use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
-use windows::Win32::UI::Shell::{
-    IExplorerCommand, IShellItem, IShellItemArray, SHCreateItemFromParsingName,
-    SHCreateShellItemArrayFromShellItem,
-};
-
-// Explorer's *\shell\MiDropExtMenu handler. COM resolves the installed version.
-fn midrop(path: &Path) -> windows::core::Result<(IExplorerCommand, IShellItemArray)> {
-    const MIDROP: windows::core::GUID =
-        windows::core::GUID::from_u128(0x504d69c0_cb52_48df_b5b5_7161829fabc8);
-    let path = std::path::absolute(path)?;
-    unsafe {
-        let item: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(path.as_os_str()), None)?;
-        let items: IShellItemArray = SHCreateShellItemArrayFromShellItem(&item)?;
-        let command: IExplorerCommand = CoCreateInstance(&MIDROP, None, CLSCTX_INPROC_SERVER)?;
-        Ok((command, items))
-    }
-}
-
-#[test]
-#[ignore = "requires Xiaomi HyperConnect installed; inspects the command without sending"]
-fn inspect_midrop() {
-    use windows::Win32::System::Com::*;
-    unsafe {
-        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap();
-        {
-            let (cmd, items) = midrop(Path::new("assets/lake.jpg")).unwrap();
-            assert_eq!(items.GetCount().unwrap(), 1);
-            let title = cmd.GetTitle(&items).unwrap();
-            println!(
-                "MiDrop: {} state={:?} flags={:?}",
-                title.to_string().unwrap(),
-                cmd.GetState(&items, true),
-                cmd.GetFlags()
-            );
-            CoTaskMemFree(Some(title.0.cast()));
-        }
-        CoUninitialize();
-    }
-}
-
 #[test]
 fn shell_reads_exactly_one_original_file() {
     use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
