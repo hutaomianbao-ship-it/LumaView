@@ -47,7 +47,10 @@ def check(exe, folder, source, ext):
             x,y,right,bottom=window_rect(child)
             assert USER.PostMessageW(child,0x200,0,xy((right-x)/2,bottom-y-33*d))
             time.sleep(.16)
-            assert window_rect(child)[3] < bottom-40*d
+            assert window_rect(child) == (x,y,right,bottom), "dock resized text"
+            layer=wt.HWND(USER.GetWindow(win.h,5))
+            assert USER.GetWindowLongW(layer,-20)&0x80000 and USER.IsWindowVisible(layer)
+            assert window_rect(layer)[2]-window_rect(layer)[0] < w
         else:
             move(win,*near)
         if ext=='.jpg':

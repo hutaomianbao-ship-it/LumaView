@@ -136,14 +136,51 @@ impl App {
         if let Some(panel) = self.panel {
             self.sidebar(&mut c, panel)
         }
-        if active && bars.dock() {
+        let native = self.front() || self.editor.is_some();
+        if active && bars.dock() && native && !self.layer_failed {
+            let mut layer = self.dock_layer.take();
+            let count = self.hits.len();
+            match crate::paint::Layer::draw(
+                &mut layer,
+                self.hwnd,
+                self.dock_rect(),
+                self.d,
+                |canvas| self.bottom(canvas),
+            ) {
+                Ok(()) => self.dock_layer = layer,
+                Err(e) => {
+                    trace(&format!("dock layer failed {e}"));
+                    self.hits.truncate(count);
+                    self.layer_failed = true;
+                    self.layout();
+                }
+            }
+        } else {
+            self.dock_layer = None;
+        }
+        if active && bars.dock() && self.dock_layer.is_none() {
             self.bottom(&c)
         }
         // Resolve the side target after the dock, navigator and panels have
         // registered their higher-priority hit areas.
         let side = self.visible_side();
+        if let Some(nav) = side.filter(|_| self.front() && !self.layer_failed) {
+            let mut layer = self.arrow_layer.take();
+            match crate::paint::Layer::draw(&mut layer, self.hwnd, nav.button, self.d, |canvas| {
+                self.side_arrow(canvas, nav)
+            }) {
+                Ok(()) => self.arrow_layer = layer,
+                Err(e) => {
+                    trace(&format!("arrow layer failed {e}"));
+                    self.layer_failed = true;
+                    self.redraw();
+                }
+            }
+        } else {
+            self.arrow_layer = None;
+        }
         self.sync_video(side);
-        if let Some(nav) = side {
+        if let Some(nav) = side.filter(|_| self.arrow_layer.is_none()) {
             self.side_arrow(&c, nav);
         }
         if self.popup.is_none()
@@ -1349,6 +1386,25 @@ impl App {
         let v = self.media_view();
         let p = self.palette();
         let track = &self.track;
+        if !self.bars().dock() && !self.loading {
+            let playing = !self.status.paused && !self.status.ended && self.opt.volume > 0;
+            let level = if playing { self.status.level } else { 0. };
+            let t = self.status.time as f32;
+            let cy = self.dock_rect().cy();
+            for i in -18..=18 {
+                let x = i as f32;
+                let weight = 1. - (x / 19.).abs().powf(1.6);
+                let pulse =
+                    (t * 7. - x * 0.54).sin() * 0.24 + (t * 11. + x * 1.27).sin() * 0.16 + 0.6;
+                let height = 3. + weight * level * pulse * 34.;
+                let alpha = (54. + weight * (80. + level * 120.)) as u32;
+                c.round(
+                    R::new(v.cx() + x * 6. - 1.5, cy - height * 0.5, 3., height),
+                    1.5,
+                    p.accent | (alpha << 24),
+                );
+            }
+        }
         let narrow = v.w < 556.;
         let art = if narrow {
             (v.h - 151.).min(v.w * 0.6).clamp(86., 240.)

@@ -104,6 +104,9 @@ pub struct App {
     hwnd: HWND,
     host: shell::VideoHost,
     canvas: Option<Canvas>,
+    dock_layer: Option<crate::paint::Layer>,
+    arrow_layer: Option<crate::paint::Layer>,
+    layer_failed: bool,
     box_px: (u32, u32),
     d: f32,
     w: f32,
@@ -167,6 +170,9 @@ impl App {
             hwnd,
             host,
             canvas: None,
+            dock_layer: None,
+            arrow_layer: None,
+            layer_failed: false,
             box_px: (w, h),
             d,
             w: w as f32 / d,
@@ -344,12 +350,13 @@ impl App {
             0.
         };
         let top = if self.bars().title() { TITLE_H } else { 0. };
-        let bottom =
-            if self.active() && ((self.kind == Kind::Doc && self.bars().dock()) || self.music()) {
-                self.dock_rect().h + DOCK_GAP + 4.
-            } else {
-                0.
-            };
+        let bottom = if self.active()
+            && ((self.layer_failed && self.kind == Kind::Doc && self.bars().dock()) || self.music())
+        {
+            self.dock_rect().h + DOCK_GAP + 4.
+        } else {
+            0.
+        };
         Rect::new(
             if self.panel == Some(Panel::Files) {
                 side
@@ -424,8 +431,8 @@ impl App {
                 media: self.media_view(),
                 visible: self.view(),
                 scale: self.d,
-                arrow: side.map(|n| n.button),
-                dock: self.bars().dock().then(|| self.dock_rect()),
+                arrow: side.filter(|_| self.layer_failed).map(|n| n.button),
+                dock: (self.layer_failed && self.bars().dock()).then(|| self.dock_rect()),
             })
         } else {
             None
@@ -768,7 +775,7 @@ impl App {
                             id, status.w, status.h, status.length
                         ));
                         self.layout()
-                    } else if self.bars().dock() && self.timed() {
+                    } else if self.music() || (self.bars().dock() && self.timed()) {
                         self.redraw()
                     }
                     if std::env::var_os("LUMAVIEW_TRACE").is_some() {

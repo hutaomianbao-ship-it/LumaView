@@ -79,7 +79,7 @@ try {
     $code = @('build.rs','Cargo.lock','Cargo.toml','.gitignore') + $docs
     foreach ($dir in @('src','assets','scripts')) {
         $code += Get-ChildItem -LiteralPath $dir -File | Where-Object {
-            $_.Extension -in @('.rs','.rc','.cur','.ico','.jpg','.png','.cjs','.py','.ps1')
+            $_.Extension -in @('.rs','.rc','.manifest','.cur','.ico','.jpg','.png','.cjs','.py','.ps1')
         } | ForEach-Object { "$dir/$($_.Name)" }
     }
     Write-LumaArchive $source $root $code

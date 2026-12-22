@@ -9,15 +9,17 @@ use std::{
     sync::{Arc, Weak},
 };
 use windows::{
-    core::{w, Result},
+    core::{w, Interface, Result},
     Foundation::Numerics::Matrix3x2,
     Win32::{
-        Foundation::HWND,
+        Foundation::{HWND, POINT, RECT, SIZE},
         Graphics::{
             Direct2D::{Common::*, *},
             DirectWrite::*,
             Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
+            Gdi::*,
         },
+        UI::WindowsAndMessaging::*,
     },
 };
 
@@ -54,7 +56,7 @@ fn pixel_format() -> D2D1_PIXEL_FORMAT {
     }
 }
 pub struct Canvas {
-    rt: ID2D1HwndRenderTarget,
+    rt: ID2D1RenderTarget,
     brush: ID2D1SolidColorBrush,
     dw: IDWriteFactory,
     fluent: bool,
@@ -66,7 +68,7 @@ pub struct Canvas {
     size: (u32, u32),
     dpi: f32,
 }
-fn bitmap(rt: &ID2D1HwndRenderTarget, p: &Pixels) -> Result<ID2D1Bitmap> {
+fn bitmap(rt: &ID2D1RenderTarget, p: &Pixels) -> Result<ID2D1Bitmap> {
     let size = D2D_SIZE_U {
         width: p.width,
         height: p.height,
@@ -86,6 +88,9 @@ fn bitmap(rt: &ID2D1HwndRenderTarget, p: &Pixels) -> Result<ID2D1Bitmap> {
 }
 impl Canvas {
     pub fn new(hwnd: HWND, width: u32, height: u32, dpi: f32) -> Result<Self> {
+        Self::create(hwnd, width, height, dpi, None)
+    }
+    fn create(hwnd: HWND, width: u32, height: u32, dpi: f32, dc: Option<HDC>) -> Result<Self> {
         unsafe {
             let factory: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
             let dw: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
@@ -109,7 +114,25 @@ impl Canvas {
                 pixelSize: D2D_SIZE_U { width, height },
                 presentOptions: D2D1_PRESENT_OPTIONS_IMMEDIATELY,
             };
-            let rt = factory.CreateHwndRenderTarget(&prop, &target)?;
+            let rt: ID2D1RenderTarget = if let Some(dc) = dc {
+                let rt = factory.CreateDCRenderTarget(&D2D1_RENDER_TARGET_PROPERTIES {
+                    pixelFormat: pixel_format(),
+                    ..prop
+                })?;
+                rt.BindDC(
+                    dc,
+                    &RECT {
+                        left: 0,
+                        top: 0,
+                        right: width as _,
+                        bottom: height as _,
+                    },
+                )?;
+                rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+                rt.cast()?
+            } else {
+                factory.CreateHwndRenderTarget(&prop, &target)?.cast()?
+            };
             let brush = rt.CreateSolidColorBrush(&rgba(0xffffff), None)?;
             Ok(Self {
                 rt,
@@ -129,7 +152,9 @@ impl Canvas {
     pub fn resize(&mut self, width: u32, height: u32, dpi: f32) -> Result<()> {
         unsafe {
             if self.size != (width, height) {
-                self.rt.Resize(&D2D_SIZE_U { width, height })?;
+                self.rt
+                    .cast::<ID2D1HwndRenderTarget>()?
+                    .Resize(&D2D_SIZE_U { width, height })?;
                 self.size = (width, height);
             }
             if self.dpi != dpi {
@@ -471,5 +496,140 @@ impl Canvas {
             self.rt.PopAxisAlignedClip();
         }
         true
+    }
+}
+
+// Small premultiplied surfaces above native video and RichEdit. The disabled
+// child leaves hit testing and mouse capture with the main window.
+pub struct Layer {
+    hwnd: HWND,
+    dc: HDC,
+    bitmap: HBITMAP,
+    old: HGDIOBJ,
+    canvas: Option<Canvas>,
+}
+impl Drop for Layer {
+    fn drop(&mut self) {
+        unsafe {
+            self.canvas.take();
+            if !self.hwnd.is_invalid() {
+                let _ = DestroyWindow(self.hwnd);
+            }
+            if !self.old.is_invalid() {
+                SelectObject(self.dc, self.old);
+            }
+            if !self.bitmap.is_invalid() {
+                let _ = DeleteObject(self.bitmap);
+            }
+            let _ = DeleteDC(self.dc);
+        }
+    }
+}
+impl Layer {
+    unsafe fn new(parent: HWND, w: i32, h: i32, d: f32) -> Result<Self> {
+        let dc = CreateCompatibleDC(None);
+        let mut layer = Self {
+            hwnd: HWND::default(),
+            dc,
+            bitmap: HBITMAP::default(),
+            old: HGDIOBJ::default(),
+            canvas: None,
+        };
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as _,
+                biWidth: w,
+                biHeight: -h,
+                biPlanes: 1,
+                biBitCount: 32,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits = std::ptr::null_mut();
+        layer.bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, None, 0)?;
+        layer.old = SelectObject(dc, layer.bitmap);
+        layer.hwnd = CreateWindowExW(
+            WS_EX_LAYERED | WS_EX_NOACTIVATE,
+            w!("STATIC"),
+            w!(""),
+            WS_CHILD | WS_DISABLED,
+            0,
+            0,
+            w,
+            h,
+            parent,
+            None,
+            None,
+            None,
+        )?;
+        layer.canvas = Some(Canvas::create(parent, w as _, h as _, 96. * d, Some(dc))?);
+        Ok(layer)
+    }
+    pub fn draw(
+        slot: &mut Option<Self>,
+        parent: HWND,
+        r: Rect,
+        d: f32,
+        draw: impl FnOnce(&Canvas),
+    ) -> Result<()> {
+        let x = ((r.x - 7.) * d).floor() as i32;
+        let y = ((r.y - 7.) * d).floor() as i32;
+        let w = ((r.w + 16.) * d).ceil() as i32;
+        let h = ((r.h + 16.) * d).ceil() as i32;
+        unsafe {
+            if slot
+                .as_ref()
+                .and_then(|l| l.canvas.as_ref())
+                .is_none_or(|c| c.size != (w as _, h as _) || c.dpi != 96. * d)
+            {
+                *slot = Some(Self::new(parent, w, h, d)?);
+            }
+            let l = slot.as_ref().unwrap();
+            let c = l.canvas.as_ref().unwrap();
+            c.rt.BeginDraw();
+            c.rt.Clear(Some(&D2D1_COLOR_F::default()));
+            c.rt.SetTransform(&Matrix3x2 {
+                M11: 1.,
+                M22: 1.,
+                M31: -(x as f32) / d,
+                M32: -(y as f32) / d,
+                ..Default::default()
+            });
+            draw(c);
+            c.end()?;
+            let blend = BLENDFUNCTION {
+                SourceConstantAlpha: 255,
+                AlphaFormat: AC_SRC_ALPHA as _,
+                ..Default::default()
+            };
+            UpdateLayeredWindow(
+                l.hwnd,
+                None,
+                Some(&POINT { x, y }),
+                Some(&SIZE { cx: w, cy: h }),
+                l.dc,
+                Some(&POINT::default()),
+                None,
+                Some(&blend),
+                ULW_ALPHA,
+            )?;
+            if !IsWindowVisible(l.hwnd).as_bool()
+                || GetWindow(l.hwnd, GW_HWNDPREV).is_ok_and(|other| {
+                    GetWindowLongW(other, GWL_EXSTYLE) as u32 & WS_EX_LAYERED.0 == 0
+                })
+            {
+                SetWindowPos(
+                    l.hwnd,
+                    HWND_TOP,
+                    x,
+                    y,
+                    w,
+                    h,
+                    SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER,
+                )?;
+            }
+        }
+        Ok(())
     }
 }

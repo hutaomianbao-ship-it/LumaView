@@ -36,6 +36,8 @@ struct Api {
     command: unsafe extern "C" fn(Handle, *const Str) -> i32,
     wait: unsafe extern "C" fn(Handle, f64) -> *const MpvEvent,
     destroy: unsafe extern "C" fn(Handle),
+    text: unsafe extern "C" fn(Handle, Str) -> *mut c_char,
+    free: unsafe extern "C" fn(Handle),
     _dll: Library,
 }
 impl Drop for Api {
@@ -90,6 +92,11 @@ impl Api {
                 command,
                 wait,
                 destroy,
+                text: sym!(
+                    "get_property_string",
+                    unsafe extern "C" fn(Handle, Str) -> *mut c_char
+                ),
+                free: sym!("free", unsafe extern "C" fn(Handle)),
                 _dll: dll,
             };
             let wid = (host as u32).to_string();
@@ -173,6 +180,23 @@ impl Api {
         }
         v != 0
     }
+    fn music_level(&self) -> f32 {
+        unsafe {
+            let raw = (self.text)(
+                self.handle,
+                c"af-metadata/meter/lavfi.astats.Overall.RMS_level".as_ptr(),
+            );
+            if raw.is_null() {
+                return 0.;
+            }
+            let db = CStr::from_ptr(raw)
+                .to_str()
+                .ok()
+                .and_then(|v| v.parse::<f32>().ok());
+            (self.free)(raw.cast());
+            ((db.filter(|v| v.is_finite()).unwrap_or(-60.) + 55.) / 48.).clamp(0., 1.)
+        }
+    }
     fn number(&self, key: &CStr) -> Option<f64> {
         let mut v = 0f64;
         let ok = unsafe { (self.get)(self.handle, key.as_ptr(), 5, (&mut v as *mut f64).cast()) };
@@ -240,6 +264,7 @@ impl Default for Options {
 }
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Status {
+    pub level: f32,
     pub time: f64,
     pub length: f64,
     pub paused: bool,
@@ -294,6 +319,8 @@ impl Player {
         self.kind = k;
         let a = &self.api;
         a.set("volume", opt.volume);
+        // Read frame energy from mpv's audio pipeline, never from the microphone.
+        a.set("af", if k==Kind::Music {"@meter:lavfi=[astats=metadata=1:reset=1:measure_perchannel=none:measure_overall=RMS_level]"}else{""});
         a.set("vid", if k == Kind::Music { "no" } else { "auto" });
         a.set("speed", if k.timed() { opt.speed } else { 1. });
         a.set(
@@ -471,6 +498,11 @@ impl Player {
         self.status.time = a.number(c"time-pos").unwrap_or(old.time).max(0.);
         self.status.paused = a.flag(c"pause");
         self.status.ended = a.flag(c"eof-reached");
+        if self.kind == Kind::Music && !self.status.paused {
+            let target = a.music_level();
+            self.status.level =
+                old.level + (target - old.level) * if target > old.level { 0.68 } else { 0.22 };
+        }
         if new
             || old.time != self.status.time
             || old.paused != self.status.paused
