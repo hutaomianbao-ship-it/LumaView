@@ -57,6 +57,7 @@ def documents(exe, work):
         for _ in range(2):
             USER.PostMessageW(src,0x200,0,xy(w.size()[0]/2,rect[3]-rect[1]-34*w.d))
             time.sleep(.15)
+            assert USER.SendMessageW(src,0xce,0,0)==line, "scroll changed on reveal"
             USER.PostMessageW(src,0x200,0,xy(150,100))
             time.sleep(.8)
             assert USER.SendMessageW(src,0xce,0,0)==line

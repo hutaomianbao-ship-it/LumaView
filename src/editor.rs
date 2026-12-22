@@ -187,6 +187,22 @@ impl Surface {
     fn send(&self, msg: u32, w: usize, l: isize) -> isize {
         unsafe { SendMessageW(self.0, msg, WPARAM(w), LPARAM(l)).0 }
     }
+    fn scroll_position(&self) -> POINT {
+        let mut pos = POINT::default();
+        self.send(EM_GETSCROLLPOS, 0, &mut pos as *mut POINT as isize);
+        pos
+    }
+    // RichEdit may bring an offscreen caret back into view when it gains
+    // focus or when the native window region changes. Preserve the viewport
+    // synchronously, before the next wheel, keyboard or selection message.
+    fn keep_scroll<T>(&self, action: impl FnOnce() -> T) -> T {
+        let before = self.scroll_position();
+        let result = action();
+        if self.scroll_position() != before {
+            self.send(EM_SETSCROLLPOS, 0, &before as *const POINT as isize);
+        }
+        result
+    }
     fn load(&self, mut bytes: &[u8], flags: u32) -> Result<(), String> {
         self.send(EM_SETREADONLY, 0, 0);
         let mut data = EDITSTREAM {
@@ -458,15 +474,15 @@ impl Editor {
         self.source.send(EM_SETMODIFY, 0, 0);
     }
     pub fn focus(&self) {
-        unsafe {
-            let _ = SetFocus(self.visible().0);
-        }
+        let surface = self.visible();
+        surface.keep_scroll(|| unsafe {
+            let _ = SetFocus(surface.0);
+        });
     }
     // A disabled layered child does not block its RichEdit sibling. Exclude
     // the opaque interior from both native painting and pointer hit testing.
     // Keep the layout rectangle and scrollbar intact when the dock moves.
     pub fn locate(&mut self, r: Rect, d: f32, dock: Option<Rect>) -> bool {
-        use windows::Win32::Graphics::Gdi::*;
         // EM_SETRECT and EM_SETZOOM can scroll or reflow a live selection.
         // A hover changes only the clipping region.
         let placement = (r, d, self.reading, self.zoom);
@@ -474,6 +490,10 @@ impl Editor {
             self.visible().position(r, d, self.reading, self.zoom);
             self.placement = Some(placement);
         }
+        self.visible().keep_scroll(|| self.clip_dock(r, d, dock))
+    }
+    fn clip_dock(&self, r: Rect, d: f32, dock: Option<Rect>) -> bool {
+        use windows::Win32::Graphics::Gdi::*;
         let hwnd = self.visible().0;
         unsafe {
             let Some(bar) = dock else {
@@ -671,6 +691,47 @@ fn text_cursor_for_source_and_preview() {
             let _ = ReleaseCapture();
         }
         SetCursor(previous);
+        DestroyWindow(host).unwrap();
+        CoUninitialize();
+    }
+}
+
+#[test]
+fn preserve_scroll_with_offscreen_caret() {
+    use windows::Win32::{System::Com::*, UI::Controls::EM_LINESCROLL};
+    unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap();
+        let host = CreateWindowExW(
+            WINDOW_EX_STYLE::default(),
+            w!("STATIC"),
+            None,
+            WS_POPUP,
+            0,
+            0,
+            640,
+            360,
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        {
+            let body = Surface::create(host, true, false).unwrap();
+            body.load_plain(&"long document\n".repeat(500)).unwrap();
+            body.position(Rect::new(0., 0., 640., 360.), 1., false, 100);
+            body.send(EM_SETSEL, 0, 0);
+            body.send(EM_LINESCROLL, 0, 40);
+            let pos = body.scroll_position();
+            assert!(pos.y > 0);
+            body.keep_scroll(|| {
+                body.send(EM_LINESCROLL, 0, -40);
+                assert!(body.scroll_position().y < pos.y);
+            });
+            assert_eq!(body.scroll_position(), pos);
+            body.send(EM_LINESCROLL, 0, 1);
+            assert!(body.scroll_position().y > pos.y);
+        }
         DestroyWindow(host).unwrap();
         CoUninitialize();
     }
