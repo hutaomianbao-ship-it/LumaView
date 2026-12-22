@@ -13,12 +13,14 @@ mod paint;
 mod photo;
 mod svg;
 mod thumbs;
+mod wallpaper;
 use std::{path::PathBuf, sync::mpsc};
 use windows::Win32::{
     Foundation::{HWND, LPARAM, WPARAM},
     UI::WindowsAndMessaging::{PostMessageW, WM_APP},
 };
 enum Event {
+    Wallpaper(&'static str),
     Preview(u64, photo::Image),
     Photo(u64, photo::Picture),
     Playback(u64, mpv::Status),
@@ -60,6 +62,15 @@ fn trace(s: &str) {
 mod app;
 mod shell;
 fn main() {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().as_deref() == Some(std::ffi::OsStr::new("--live-wallpaper")) {
+        if let Some(path) = args.next() {
+            if let Err(e) = wallpaper::run(&PathBuf::from(path)) {
+                trace(&format!("wallpaper: {e}"));
+            }
+        }
+        return;
+    }
     trace("startup");
     if let Err(err) = shell::run() {
         use windows::{

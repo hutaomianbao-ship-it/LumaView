@@ -695,6 +695,7 @@ impl App {
     fn incoming(&mut self) {
         while let Ok(msg) = self.rx.try_recv() {
             match msg {
+                Event::Wallpaper(msg) => self.hint(msg),
                 Event::Shutdown => {
                     self.engine = None;
                     if self.closing {

@@ -29,7 +29,7 @@ struct EndFile {
     id: i64,
 }
 type Set = unsafe extern "C" fn(Handle, Str, Str) -> i32;
-struct Api {
+pub(crate) struct Api {
     handle: Handle,
     get: unsafe extern "C" fn(Handle, Str, i32, Handle) -> i32,
     set: Set,
@@ -49,7 +49,7 @@ fn c(s: &str) -> CString {
     CString::new(s).unwrap_or_default()
 }
 impl Api {
-    fn new(host: isize) -> Result<Self, String> {
+    pub(crate) fn new(host: isize) -> Result<Self, String> {
         let dir = std::env::current_exe().map_err(|e| e.to_string())?;
         let path = dir.with_file_name("libmpv-2.dll");
         #[cfg(debug_assertions)]
@@ -168,7 +168,7 @@ impl Api {
             Ok(api)
         }
     }
-    fn set(&self, key: &str, value: impl ToString) {
+    pub(crate) fn set(&self, key: &str, value: impl ToString) {
         unsafe {
             (self.set)(self.handle, c(key).as_ptr(), c(&value.to_string()).as_ptr());
         }
@@ -202,7 +202,7 @@ impl Api {
         let ok = unsafe { (self.get)(self.handle, key.as_ptr(), 5, (&mut v as *mut f64).cast()) };
         (ok >= 0 && v.is_finite()).then_some(v)
     }
-    fn cmd(&self, words: &[&str]) -> bool {
+    pub(crate) fn cmd(&self, words: &[&str]) -> bool {
         let args: Vec<_> = words.iter().map(|s| c(s)).collect();
         let mut p: Vec<_> = args.iter().map(|s| s.as_ptr()).collect();
         p.push(null());
@@ -217,7 +217,7 @@ impl Api {
     fn osd(&self, s: &str, ms: u32) {
         self.cmd(&["show-text", s, &ms.to_string()]);
     }
-    fn drain(&self) -> (bool, bool) {
+    pub(crate) fn drain(&self) -> (bool, bool) {
         let (mut ready, mut failed) = (false, false);
         loop {
             unsafe {
@@ -274,6 +274,7 @@ pub struct Status {
 }
 #[derive(Debug)]
 pub enum Command {
+    Wallpaper(u64),
     Open(u64, PathBuf, Kind, Options),
     Stop,
     Toggle,
@@ -375,6 +376,14 @@ impl Player {
         use Command::*;
         match cmd {
             Open(id, path, k, opt) => self.open(id, &path, k, opt),
+            Wallpaper(id) => {
+                if id == self.id {
+                    crate::wallpaper::save(self.out.clone(), "png", |p| {
+                        self.api
+                            .cmd(&["screenshot-to-file", &p.to_string_lossy(), "video"])
+                    });
+                }
+            }
             Stop => self.stop(),
             Restore => self.restore(),
             Volume(v) => {

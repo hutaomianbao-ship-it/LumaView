@@ -82,6 +82,9 @@ try {
             $_.Extension -in @('.rs','.rc','.manifest','.cur','.ico','.jpg','.png','.cjs','.py','.ps1')
         } | ForEach-Object { "$dir/$($_.Name)" }
     }
+    if (Test-Path -LiteralPath 'docs/screenshots') {
+        $code += Get-ChildItem -LiteralPath 'docs/screenshots' -File -Filter '*.png' | ForEach-Object { "docs/screenshots/$($_.Name)" }
+    }
     Write-LumaArchive $source $root $code
     Write-LumaArchive $name $pkg (@('LumaView.exe','libmpv-2.dll') + $docs)
     Get-FileHash -LiteralPath @("$dist\$name.zip", "$dist\$source.zip") |

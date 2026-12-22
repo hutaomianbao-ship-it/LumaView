@@ -140,6 +140,30 @@ impl App {
         }
         let mut add =
             |cmd, icon, label, key, group| Row::push(&mut rows, cmd, icon, label, key, group);
+        if self.active()
+            && !self.loading
+            && self.error.is_none()
+            && (self.photo() || self.kind == Kind::Movie)
+        {
+            let movie = self.kind == Kind::Movie;
+            add(
+                Wallpaper,
+                '\u{e91b}',
+                if movie {
+                    "将当前帧设为壁纸"
+                } else {
+                    "设置为桌面壁纸"
+                },
+                "",
+                true,
+            );
+            if movie {
+                add(Live, '\u{e714}', "设为动态壁纸", "", false);
+            }
+        }
+        if crate::wallpaper::running() {
+            add(StopLive, '\u{e71a}', "停止动态壁纸", "", false);
+        }
         if self.active() {
             add(
                 Full,
@@ -196,6 +220,31 @@ impl App {
                     ed.copy_selection();
                 }
             }
+            Command::Wallpaper if self.using_mpv => self.send(Cmd::Wallpaper(self.id)),
+            Command::Wallpaper => {
+                if let Some(img) = self.picture.clone() {
+                    let tx = self.tx.clone();
+                    thread::spawn(move || {
+                        crate::wallpaper::save(tx, "bmp", |p| crate::wallpaper::bitmap(p, &img))
+                    });
+                }
+            }
+            Command::Live => {
+                if let Some(path) = self.files.get(self.index).cloned() {
+                    let tx = self.tx.clone();
+                    thread::spawn(move || {
+                        tx.send(Event::Wallpaper(if crate::wallpaper::launch(&path) {
+                            "已启用静音动态壁纸"
+                        } else {
+                            "无法启动动态壁纸，请检查视频或桌面环境"
+                        }))
+                    });
+                }
+            }
+            Command::StopLive => {
+                crate::wallpaper::stop();
+                self.hint("已停止动态壁纸");
+            }
             Command::Full => self.toggle_full(),
             Command::Clean => self.toggle_clean(),
             Command::Open => self.act(Action::Open),
@@ -237,6 +286,9 @@ pub(super) enum Command {
     PathText,
     Selection,
     MiDrop,
+    Wallpaper,
+    Live,
+    StopLive,
     Full,
     Clean,
     Open,
