@@ -100,10 +100,11 @@ fn level() -> &'static std::sync::atomic::AtomicU8 {
 pub fn volume() -> u8 {
     level().load(Ordering::Relaxed)
 }
-pub fn set_volume(v: u8) -> std::io::Result<()> {
-    let v = v.min(100);
-    level().store(v, Ordering::Relaxed);
-    fs::write(volume_file(), v.to_string())
+pub fn preview_volume(v: u8) {
+    level().store(v.min(100), Ordering::Relaxed);
+}
+pub fn save_volume() -> std::io::Result<()> {
+    fs::write(volume_file(), volume().to_string())
 }
 pub(crate) fn apply_volume(api: &Api, v: u8) {
     api.set("volume", v);

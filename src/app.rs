@@ -27,7 +27,7 @@ mod context;
 #[path = "speed.rs"]
 mod speed;
 #[path = "ui.rs"]
-mod ui;
+pub(crate) mod ui;
 #[path = "writing.rs"]
 mod writing;
 

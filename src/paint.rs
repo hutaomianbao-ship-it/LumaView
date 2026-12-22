@@ -526,7 +526,7 @@ impl Drop for Layer {
     }
 }
 impl Layer {
-    unsafe fn new(parent: HWND, w: i32, h: i32, d: f32) -> Result<Self> {
+    unsafe fn surface(parent: HWND, w: i32, h: i32, d: f32) -> Result<Self> {
         let dc = CreateCompatibleDC(None);
         let mut layer = Self {
             hwnd: HWND::default(),
@@ -549,6 +549,14 @@ impl Layer {
         let mut bits = std::ptr::null_mut();
         layer.bitmap = CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, None, 0)?;
         layer.old = SelectObject(dc, layer.bitmap);
+        layer.canvas = Some(Canvas::create(parent, w as _, h as _, 96. * d, Some(dc))?);
+        Ok(layer)
+    }
+    pub unsafe fn popup(hwnd: HWND, w: i32, h: i32, d: f32) -> Result<Self> {
+        Self::surface(hwnd, w, h, d)
+    }
+    unsafe fn new(parent: HWND, w: i32, h: i32, d: f32) -> Result<Self> {
+        let mut layer = Self::surface(parent, w, h, d)?;
         layer.hwnd = CreateWindowExW(
             WS_EX_LAYERED | WS_EX_NOACTIVATE,
             w!("STATIC"),
@@ -563,8 +571,33 @@ impl Layer {
             None,
             None,
         )?;
-        layer.canvas = Some(Canvas::create(parent, w as _, h as _, 96. * d, Some(dc))?);
         Ok(layer)
+    }
+    pub unsafe fn present(&self, hwnd: HWND, draw: impl FnOnce(&Canvas)) -> Result<()> {
+        let c = self.canvas.as_ref().unwrap();
+        c.rt.BeginDraw();
+        c.rt.Clear(Some(&D2D1_COLOR_F::default()));
+        draw(c);
+        c.end()?;
+        let blend = BLENDFUNCTION {
+            SourceConstantAlpha: 255,
+            AlphaFormat: AC_SRC_ALPHA as _,
+            ..Default::default()
+        };
+        UpdateLayeredWindow(
+            hwnd,
+            None,
+            None,
+            Some(&SIZE {
+                cx: c.size.0 as _,
+                cy: c.size.1 as _,
+            }),
+            self.dc,
+            Some(&POINT::default()),
+            None,
+            Some(&blend),
+            ULW_ALPHA,
+        )
     }
     pub fn draw(
         slot: &mut Option<Self>,

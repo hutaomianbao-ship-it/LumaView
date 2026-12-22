@@ -2,6 +2,8 @@
 use super::*;
 #[path = "dialog.rs"]
 mod dialog;
+#[path = "tray_menu.rs"]
+pub(crate) mod tray_menu;
 use crate::paint::{BOLD, CENTER, LATIN, LEFT, RIGHT};
 use Rect as R;
 
