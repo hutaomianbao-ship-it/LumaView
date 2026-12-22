@@ -245,7 +245,7 @@ impl App {
                     let tx = self.tx.clone();
                     thread::spawn(move || {
                         tx.send(Event::Wallpaper(if crate::wallpaper::launch(&path) {
-                            "已启用静音动态壁纸"
+                            "已启用动态壁纸"
                         } else {
                             "无法启动动态壁纸，请检查视频或桌面环境"
                         }))

@@ -79,6 +79,45 @@ use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
     mpsc, Mutex,
 };
+fn volume_file() -> std::path::PathBuf {
+    crate::tray::dir().join("wallpaper-volume.txt")
+}
+fn parse_volume(s: &str) -> u8 {
+    s.trim()
+        .parse::<u8>()
+        .ok()
+        .filter(|v| *v <= 100)
+        .unwrap_or(0)
+}
+fn level() -> &'static std::sync::atomic::AtomicU8 {
+    static VALUE: std::sync::OnceLock<std::sync::atomic::AtomicU8> = std::sync::OnceLock::new();
+    VALUE.get_or_init(|| {
+        std::sync::atomic::AtomicU8::new(parse_volume(
+            &fs::read_to_string(volume_file()).unwrap_or_default(),
+        ))
+    })
+}
+pub fn volume() -> u8 {
+    level().load(Ordering::Relaxed)
+}
+pub fn set_volume(v: u8) -> std::io::Result<()> {
+    let v = v.min(100);
+    level().store(v, Ordering::Relaxed);
+    fs::write(volume_file(), v.to_string())
+}
+pub(crate) fn apply_volume(api: &Api, v: u8) {
+    api.set("volume", v);
+    api.set("mute", if v == 0 { "yes" } else { "no" });
+}
+#[test]
+fn wallpaper_level_defaults_to_silence() {
+    for s in ["", "-1", "101", "NaN"] {
+        assert_eq!(parse_volume(s), 0)
+    }
+    for v in 0..=100 {
+        assert_eq!(parse_volume(&v.to_string()), v)
+    }
+}
 static SERIAL: Mutex<()> = Mutex::new(());
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 static ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -202,7 +241,7 @@ unsafe fn run_inner(
     )?;
     let api = Api::new(host.0 as _).map_err(|_| E_FAIL)?;
     for (k, v) in [
-        ("aid", "no"),
+        ("aid", "auto"),
         ("mute", "yes"),
         ("sid", "no"),
         ("loop-file", "inf"),
@@ -211,6 +250,8 @@ unsafe fn run_inner(
     ] {
         api.set(k, v);
     }
+    let mut applied = volume();
+    apply_volume(&api, applied);
     if !api.cmd(&["loadfile", &path.to_string_lossy(), "replace"]) {
         return Err(E_FAIL.into());
     }
@@ -230,6 +271,11 @@ unsafe fn run_inner(
         }
         if !IsWindow(host).as_bool() || (!visible && start.elapsed() > Duration::from_secs(10)) {
             return Err(E_FAIL.into());
+        }
+        let requested = volume();
+        if requested != applied {
+            apply_volume(&api, requested);
+            applied = requested;
         }
         let (ready, failed) = api.drain();
         if failed {

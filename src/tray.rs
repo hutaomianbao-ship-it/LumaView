@@ -163,6 +163,27 @@ unsafe fn menu(h: HWND) -> Result<()> {
         2,
         w!("开机自启"),
     )?;
+    let current = crate::wallpaper::volume();
+    let levels = CreatePopupMenu()?;
+    let label = if current == 0 {
+        "壁纸音量　静音".to_owned()
+    } else {
+        format!("壁纸音量　{current}%")
+    };
+    AppendMenuW(m, MF_POPUP, levels.0 as usize, &HSTRING::from(label))?;
+    for v in [0u8, 5, 10, 15, 20, 25, 30, 40, 50, 60, 70, 80, 90, 100] {
+        let text = if v == 0 {
+            "静音".to_owned()
+        } else {
+            format!("{v}%")
+        };
+        AppendMenuW(
+            levels,
+            if current == v { MF_CHECKED } else { MF_STRING },
+            100 + v as usize,
+            &HSTRING::from(text),
+        )?;
+    }
     if crate::wallpaper::running() {
         AppendMenuW(m, MF_STRING, 3, w!("停止动态壁纸"))?;
     }
@@ -179,6 +200,16 @@ unsafe fn menu(h: HWND) -> Result<()> {
         2 => {
             if toggle().is_err() {
                 MessageBoxW(h, w!("无法更改开机自启设置"), NAME, MB_ICONERROR);
+            }
+        }
+        100..=200 => {
+            if crate::wallpaper::set_volume((cmd - 100) as u8).is_err() {
+                MessageBoxW(
+                    h,
+                    w!("壁纸音量已更改，但未能保存到下次启动。"),
+                    NAME,
+                    MB_ICONWARNING,
+                );
             }
         }
         3 => crate::wallpaper::stop(),
