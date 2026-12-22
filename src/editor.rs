@@ -71,7 +71,26 @@ unsafe extern "system" fn context_proc(
     code: usize,
 ) -> LRESULT {
     match msg {
-        WM_MOUSEMOVE if w.0 & 1 == 0 => {
+        // Handle the client cursor before RichEdit can delegate it to the
+        // viewer. Native non-client areas (including scrollbars) keep theirs.
+        WM_SETCURSOR if l.0 as u16 == HTCLIENT as u16 => {
+            if let Ok(cursor) = LoadCursorW(None, IDC_IBEAM) {
+                SetCursor(cursor);
+                return LRESULT(1);
+            }
+            windows::Win32::UI::Shell::DefSubclassProc(hwnd, msg, w, l)
+        }
+        WM_MOUSEMOVE if w.0 & 1 != 0 => {
+            let result = windows::Win32::UI::Shell::DefSubclassProc(hwnd, msg, w, l);
+            // Windows skips WM_SETCURSOR while the editor captures a drag.
+            if GetCapture() == hwnd {
+                if let Ok(cursor) = LoadCursorW(None, IDC_IBEAM) {
+                    SetCursor(cursor);
+                }
+            }
+            result
+        }
+        WM_MOUSEMOVE => {
             // RichEdit owns mouse input over the body. Forward only position
             // for the dock; preserve native selection, editing and the I-beam.
             if let Ok(parent) = GetParent(hwnd) {
@@ -609,6 +628,49 @@ fn syntax_color_and_undo() {
             assert_eq!(std::fs::read(&path).unwrap(), bytes.as_bytes());
             std::fs::remove_file(path).unwrap();
         }
+        DestroyWindow(host).unwrap();
+        CoUninitialize();
+    }
+}
+
+#[test]
+fn text_cursor_for_source_and_preview() {
+    use windows::Win32::System::Com::*;
+    unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap();
+        let host = CreateWindowExW(
+            WINDOW_EX_STYLE::default(),
+            w!("STATIC"),
+            None,
+            WS_POPUP,
+            0,
+            0,
+            640,
+            360,
+            None,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        let arrow = LoadCursorW(None, IDC_ARROW).unwrap();
+        let beam = LoadCursorW(None, IDC_IBEAM).unwrap();
+        let previous = GetCursor();
+        for (raw, code) in [(true, false), (true, true), (false, false)] {
+            let body = Surface::create(host, raw, code).unwrap();
+            SetCursor(arrow);
+            assert_eq!(
+                body.send(WM_SETCURSOR, body.0 .0 as usize, HTCLIENT as isize),
+                1
+            );
+            assert_eq!(GetCursor(), beam);
+            SetCapture(body.0);
+            SetCursor(arrow);
+            body.send(WM_MOUSEMOVE, 1, 0x000a000a);
+            assert_eq!(GetCursor(), beam);
+            let _ = ReleaseCapture();
+        }
+        SetCursor(previous);
         DestroyWindow(host).unwrap();
         CoUninitialize();
     }
