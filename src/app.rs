@@ -162,6 +162,7 @@ impl App {
             tx,
         };
         let (w, h, d) = shell::dims(hwnd);
+        shell::window_corners(hwnd, false, w, h, d);
         Self {
             hwnd,
             host,
@@ -390,6 +391,7 @@ impl App {
     }
     fn update_window(&mut self) {
         let (w, h, d) = shell::dims(self.hwnd);
+        shell::window_corners(self.hwnd, self.full(), w, h, d);
         self.box_px = (w, h);
         self.d = d;
         self.w = w as f32 / d;

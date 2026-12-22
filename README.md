@@ -6,13 +6,14 @@ Windows 10 / 11 x64 图片查看器、视频与音乐播放器、文本编辑器
 
 ## 打开文件
 
-完整解压 `LumaView-1.4.4-windows-x64.zip`，双击 `LumaView.exe`。请让 `libmpv-2.dll` 和程序留在同一个文件夹。可把图片、视频、音乐、文本或整个文件夹拖入窗口，也可通过“打开文件”一次选择多个文件。程序支持将路径作为命令行参数传入。
+完整解压 `LumaView-1.4.5-windows-x64.zip`，双击 `LumaView.exe`。请让 `libmpv-2.dll` 和程序留在同一个文件夹。可把图片、视频、音乐、文本或整个文件夹拖入窗口，也可通过“打开文件”一次选择多个文件。程序支持将路径作为命令行参数传入。
 
 单独打开一个文件时，先显示选中的内容，再在后台读取同目录列表。双击一首歌时只收集音乐，同样地，单独打开文档时只收集文档。图片和视频可以在同一个列表中浏览。文件夹浏览按文件名自然排序，只读取当前层级。点击标题栏的文件列表图标可在左侧展开列表。图片、视频和音乐也可按 L，文本可按 Ctrl + L。单击条目打开，使用滚轮或拖动列表内的滚动条浏览。缩略图按可见范围生成，缓存在内存中。
 
 ## 窗口与工具栏
 
 - 默认窗口为 736 × 450 个逻辑像素，较小的桌面会按工作区缩小。可继续拖动窗口边缘，最小为 540 × 350。窗口尺寸随系统显示缩放比例变化。
+- 普通窗口使用圆角。最大化和全屏时恢复直角，退出后根据窗口状态自动切换。
 - 图片、动图、视频、音乐、文本和 Markdown 共用底部居中的圆角悬浮工具条。编辑文本时，正文会为工具条留出空间。查看图片或视频时，鼠标离开控件后，工具栏约 1.8 秒自动收起，画面保持原位。把鼠标移回窗口底部，或按 Tab，即可重新操作。鼠标在控件上或使用键盘选取按钮时，工具条保持可用。
 - 右键打开菜单，选择“复制当前文件”可将图片、视频、音乐或文档原文件粘贴到资源管理器。文档复制的是磁盘上的版本，未保存的修改请先保存。“复制文件路径”只复制路径。文档中可单独复制选中文字。
 - 右键菜单跟随深浅主题。选择“使用小米互传发送到手机”将调用已安装的小米互联服务，传入当前磁盘文件。未保存的文档请先保存。设备选择和传输由小米互传负责。
@@ -118,16 +119,16 @@ cargo clippy --locked --all-targets -- -D warnings
 可选的窗口测试使用 Python 3.10 以上版本的标准库，在本机桌面上运行，仅控制测试启动的窗口。可追加 `--video "视频路径"`，使用时长至少 25 秒且可定位的本地视频验证播放控制。
 
 ```powershell
-python scripts/smoke.py dist/LumaView-1.4.4-windows-x64/LumaView.exe
-python scripts/doc_music_smoke.py dist/LumaView-1.4.4-windows-x64/LumaView.exe
-python scripts/compact_smoke.py dist/LumaView-1.4.4-windows-x64/LumaView.exe
-python scripts/layout_smoke.py dist/LumaView-1.4.4-windows-x64/LumaView.exe --video "本地测试视频.mp4"
-python scripts/context_smoke.py dist/LumaView-1.4.4-windows-x64/LumaView.exe "本地测试视频.mp4"
-python scripts/side_smoke.py dist/LumaView-1.4.4-windows-x64/LumaView.exe --video "本地测试视频.mp4"
-python scripts/fullscreen_smoke.py dist/LumaView-1.4.4-windows-x64/LumaView.exe --video "本地测试视频.mp4"
-python scripts/speed_smoke.py dist/LumaView-1.4.4-windows-x64/LumaView.exe "本地测试视频.mp4"
+python scripts/smoke.py dist/LumaView-1.4.5-windows-x64/LumaView.exe
+python scripts/doc_music_smoke.py dist/LumaView-1.4.5-windows-x64/LumaView.exe
+python scripts/compact_smoke.py dist/LumaView-1.4.5-windows-x64/LumaView.exe
+python scripts/layout_smoke.py dist/LumaView-1.4.5-windows-x64/LumaView.exe --video "本地测试视频.mp4"
+python scripts/context_smoke.py dist/LumaView-1.4.5-windows-x64/LumaView.exe "本地测试视频.mp4"
+python scripts/side_smoke.py dist/LumaView-1.4.5-windows-x64/LumaView.exe --video "本地测试视频.mp4"
+python scripts/fullscreen_smoke.py dist/LumaView-1.4.5-windows-x64/LumaView.exe --video "本地测试视频.mp4"
+python scripts/speed_smoke.py dist/LumaView-1.4.5-windows-x64/LumaView.exe "本地测试视频.mp4"
 # 以下测试还需要 FFmpeg，用于生成临时视频，检查显示比例及悬浮条区域。
-python scripts/fill_smoke.py dist/LumaView-1.4.4-windows-x64/LumaView.exe
+python scripts/fill_smoke.py dist/LumaView-1.4.5-windows-x64/LumaView.exe
 ```
 
 UI 的间距、控件分组和键盘焦点参考 [WinUI Gallery](https://github.com/microsoft/WinUI-Gallery) 与 [Fluent 2 工具栏使用指南](https://fluent2.microsoft.design/components/web/react/core/toolbar/usage)。图片导航和视频控件的交互参考了[果核看图](https://pic.ghxi.com/zh/docs/viewing)和 [IINA](https://iina.io/)。首页插画由项目内的 scripts/art.cjs 绘制。项目许可为 GPL-3.0-or-later，见 `LICENSE`。依赖说明见 `THIRD-PARTY-NOTICES.txt` 和 `RUST-LICENSES.txt`。

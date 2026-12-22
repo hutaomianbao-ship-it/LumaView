@@ -73,6 +73,44 @@ pub fn dims(hwnd: HWND) -> (u32, u32, f32) {
         )
     }
 }
+// Let DWM round the whole frame (including embedded video), preserving
+// antialiasing and native shadows. Older systems need a DPI-scaled region.
+pub fn window_corners(hwnd: HWND, full: bool, width: u32, height: u32, scale: f32) {
+    unsafe {
+        let rounded = !full && !IsZoomed(hwnd).as_bool();
+        let preference = if rounded {
+            DWMWCP_ROUND
+        } else {
+            DWMWCP_DONOTROUND
+        };
+        if DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE,
+            (&preference as *const DWM_WINDOW_CORNER_PREFERENCE).cast(),
+            size_of::<DWM_WINDOW_CORNER_PREFERENCE>() as _,
+        )
+        .is_ok()
+        {
+            return;
+        }
+        if !rounded {
+            SetWindowRgn(hwnd, HRGN::default(), true);
+            return;
+        }
+        let diameter = (16. * scale).round() as i32;
+        let region = CreateRoundRectRgn(
+            0,
+            0,
+            width as i32 + 1,
+            height as i32 + 1,
+            diameter,
+            diameter,
+        );
+        if !region.is_invalid() && SetWindowRgn(hwnd, region, true) == 0 {
+            let _ = DeleteObject(region);
+        }
+    }
+}
 unsafe fn hit(hwnd: HWND, p: LPARAM) -> u32 {
     let (x, y) = point(p);
     let mut pt = POINT { x, y };

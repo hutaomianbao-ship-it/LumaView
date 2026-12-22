@@ -3,8 +3,33 @@ Uses isolated temporary files. Supply a seekable local video via --video.
 """
 import shutil
 import wave
-from smoke import (Path, ROOT, Window, USER, GDI, argparse, wt, xy, window_rect, bounds,
+from smoke import (c, Path, ROOT, Window, USER, GDI, argparse, wt, xy, window_rect, bounds,
                    dock_right, time, tempfile)
+
+
+def check_corners(win, rounded):
+    pref = c.c_int()
+    result = c.windll.dwmapi.DwmGetWindowAttribute(win.h, 33, c.byref(pref), 4)
+    if result == 0:
+        assert pref.value == (2 if rounded else 1), pref.value
+    else:
+        GDI.CreateRectRgn.restype = wt.HANDLE
+        region = wt.HANDLE(GDI.CreateRectRgn(0, 0, 0, 0))
+        try:
+            has_region = USER.GetWindowRgn(win.h, region) > 1
+            assert has_region == rounded
+            if rounded:
+                assert not GDI.PtInRegion(region, 0, 0)
+        finally:
+            GDI.DeleteObject(region)
+    if rounded:
+        x, y, right, bottom = window_rect(win.h)
+        offset = round(4 * win.d)
+        for left, top, code in [(True, True, 13), (False, True, 14),
+                                (True, False, 16), (False, False, 17)]:
+            pt = xy(x + offset if left else right - offset,
+                    y + offset if top else bottom - offset)
+            assert USER.SendMessageW(win.h, 0x84, 0, pt) == code
 
 
 def check(exe, path, work, kind):
@@ -13,6 +38,7 @@ def check(exe, path, work, kind):
         music = kind == 'music'
         d = win.d
         normal = window_rect(win.h)
+        check_corners(win, True)
         screen = bounds(win.monitor().screen)
         if movie or music:
             win.key(32)
@@ -27,7 +53,9 @@ def check(exe, path, work, kind):
         win.click_at(win.size()[0]-60*d, 18*d)
         assert USER.IsZoomed(win.h)
         maximized = window_rect(win.h)
+        check_corners(win, False)
         win.click_at(*full_button())
+        check_corners(win, False)
         assert window_rect(win.h) == screen and not USER.IsZoomed(win.h)
         w, h = win.size()
 
@@ -54,6 +82,9 @@ def check(exe, path, work, kind):
                 assert "fullscreen controls Hidden" not in win.trace(), win.trace()[-360:]
                 win.click_at(x, y)
                 win.wait(f"ready {i} ", 4)
+                # ReleaseCapture may inject the physical cursor position.
+                # Restore the simulated pointer once before testing idle.
+                win.post(0x200, 0, xy(x, y))
             time.sleep(2.12)
             assert "fullscreen controls Hidden" not in win.trace()
             if movie:
@@ -75,12 +106,16 @@ def check(exe, path, work, kind):
         else:
             reveal()
         win.click_at(*full_button())
+        check_corners(win, False)
         assert USER.IsZoomed(win.h) and window_rect(win.h) == maximized
         win.click_at(win.size()[0]-60*d, 18*d)
+        check_corners(win, True)
         assert window_rect(win.h) == normal
         win.click_at(*full_button())
+        check_corners(win, False)
         assert window_rect(win.h) == screen
         win.key(27, settle=.35)
+        check_corners(win, True)
         assert window_rect(win.h) == normal
         assert "draw error" not in win.trace()
         print('PASS', kind, 'maximize -> dock fullscreen -> dock exit; normal -> fullscreen -> Esc')
