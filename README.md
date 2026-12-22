@@ -1,12 +1,24 @@
+[**⬇ 下载最新版 · Windows x64 便携版（v1.4.14）**](https://github.com/hutaomianbao-ship-it/LumaView/releases/download/v1.4.14/LumaView-1.4.14-windows-x64.zip)　·　[更新说明与校验文件](https://github.com/hutaomianbao-ship-it/LumaView/releases/latest)　·　[历史版本](https://github.com/hutaomianbao-ship-it/LumaView/releases)
+
 # LumaView · 映格
 
-一个超简单的使用 Rust 编写的图片、文本、视频播放器，极简设计，专门为快速打开速览文件内容所制作。
+用 Rust 编写的 Windows 文件查看器。双击即可看图、播放视频和音乐，或阅读、编辑文本。工具栏在鼠标靠近时出现，移开后自动收起。
 
-Windows 10 / 11 x64 图片查看器、视频与音乐播放器、文本编辑器。用 Rust 编写，界面为中文，解压后即可使用。
+**快速开始**　适用于 Windows 10 / 11 x64。完整解压 ZIP，保留同目录下的 `libmpv-2.dll`，运行 `LumaView.exe`。把文件或文件夹拖入窗口即可浏览。
+
+## 界面预览
+
+| 图片 · 原图缩放与局部导航 | 视频 · 倍速播放与画面填充 |
+| :--- | :--- |
+| [![放大至 100% 的图片，左上角显示当前位置](docs/screenshots/photo.png)](docs/screenshots/photo.png) | [![视频播放界面与悬浮进度条](docs/screenshots/video.png)](docs/screenshots/video.png) |
+| **音乐 · 专辑封面与播放控制** | **文本 · Markdown 阅读与编辑** |
+| [![音乐播放界面与曲目信息](docs/screenshots/music.png)](docs/screenshots/music.png) | [![浅色主题下的 Markdown 预览和编辑按钮](docs/screenshots/text.png)](docs/screenshots/text.png) |
+
+点击截图可查看大图。截图来自 v1.4.14，使用项目内置插画和示例文件。
+
+[看图](#看图) · [看视频](#看视频) · [听音乐](#听音乐) · [阅读与编辑文本](#阅读与编辑文本) · [快捷键](#快捷键) · [构建和验证](#构建和验证)
 
 ## 打开文件
-
-完整解压 `LumaView-1.4.14-windows-x64.zip`，双击 `LumaView.exe`。请让 `libmpv-2.dll` 和程序留在同一个文件夹。可把图片、视频、音乐、文本或整个文件夹拖入窗口，也可通过“打开文件”一次选择多个文件。程序支持将路径作为命令行参数传入。
 
 单独打开一个文件时，先显示选中的内容，再在后台读取同目录列表。双击一首歌时只收集音乐，同样地，单独打开文档时只收集文档。图片和视频可以在同一个列表中浏览。文件夹浏览按文件名自然排序，只读取当前层级。点击标题栏的文件列表图标可在左侧展开列表。图片、视频和音乐也可按 L，文本可按 Ctrl + L。单击条目打开，使用滚轮或拖动列表内的滚动条浏览。缩略图按可见范围生成，缓存在内存中。
 
