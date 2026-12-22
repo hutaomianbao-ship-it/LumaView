@@ -1,4 +1,4 @@
-映格 LumaView 1.4.10    Windows x64
+映格 LumaView 1.4.11    Windows x64
 
 完整解压后双击 LumaView.exe。请让 libmpv-2.dll 和程序放在同一目录。
 

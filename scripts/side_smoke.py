@@ -7,6 +7,50 @@ from smoke import Window, ROOT, USER, Path, argparse, xy, time, tempfile, bounds
 from layout_smoke import title
 
 
+def rapid_video(exe, folder):
+    """Real double-click message sequence, no motion or decoder wait between clicks."""
+    with Window(exe, next(folder.glob("02.*")), folder, background=True) as win:
+        seq, index = 1, 2
+        for full in (False, True):
+            if full:
+                win.key(122, settle=.33)
+            w,h=win.size()
+            y=h/2 if full else (h+36*win.d)/2
+            for direction in (1,-1):
+                x=w-36*win.d if direction==1 else 36*win.d
+                pos=xy(x,y)
+                layer=None
+                for i in range(6):
+                    win.post(0x203 if i%2 else 0x201,1,pos)
+                    if not full:
+                        time.sleep(.012)
+                    win.post(0x202,0,pos)
+                    seq+=1
+                    index=(index-1+direction)%3+1
+                    time.sleep(.045)
+                    win.wait(f"open {seq} Movie", .5)
+                    assert win.size()==(w,h)
+                    # Fullscreen receives real desktop motion when capture is
+                    # released. Check the stationary layer in the background
+                    # window and verify every activation in both modes.
+                    if full:
+                        continue
+                    child=USER.GetWindow(win.h,5)
+                    while child:
+                        handle=type(win.h)(child)
+                        left,top,right,bottom=window_rect(handle)
+                        if (USER.GetWindowLongW(handle,-20)&0x80000 and USER.IsWindowVisible(handle)
+                                and abs(right-left-56*win.d)<2):
+                            break
+                        child=USER.GetWindow(handle,2)
+                    assert child and (layer is None or layer==child), ("arrow disappeared",seq,win.trace()[-550:])
+                    layer=child
+                win.wait(f"ready {seq} ",8)
+                assert f"0{index}." in title(win)
+                assert f"open {seq+1} " not in win.trace()
+            print("PASS continuous video arrows", "fullscreen" if full else "window")
+
+
 def check(exe, folder, kind):
     source = next(folder.glob("02.*"))
     with Window(exe, source, folder) as win:
@@ -99,4 +143,6 @@ if __name__=="__main__":
                     with wave.open(str(folder/f'0{i}.wav'),'wb') as stream:
                         stream.setparams((1,2,44100,0,'NONE',''))
                         stream.writeframes(bytes(30*44100*2))
+            if kind=="video":
+                rapid_video(exe,folder)
             check(exe,folder,kind)

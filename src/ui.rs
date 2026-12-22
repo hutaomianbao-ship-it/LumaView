@@ -164,7 +164,7 @@ impl App {
         // Resolve the side target after the dock, navigator and panels have
         // registered their higher-priority hit areas.
         let side = self.visible_side();
-        if let Some(nav) = side.filter(|_| self.front() && !self.layer_failed) {
+        if let Some(nav) = side.filter(|_| self.using_mpv && !self.music() && !self.layer_failed) {
             let mut layer = self.arrow_layer.take();
             match crate::paint::Layer::draw(&mut layer, self.hwnd, nav.button, self.d, |canvas| {
                 self.side_arrow(canvas, nav)
@@ -665,6 +665,14 @@ impl App {
             self.hitbox(Action::Area, v, "");
             self.music_view(c);
         } else if self.loading {
+            // Navigation belongs to the playlist, even while a decoder starts.
+            // Keep the center inert until the media is ready.
+            if self.kind != Kind::Doc && self.files.len() > 1 {
+                let zone = v.w / 5.;
+                for x in [v.x, v.x + v.w - zone] {
+                    self.hitbox(Action::Area, R::new(x, v.y, zone, v.h), "");
+                }
+            }
             if let Some(p) = &self.picture {
                 let (w, h) = (p.width as f32, p.height as f32);
                 let z = if self.opt.fill && self.kind == Kind::Movie {

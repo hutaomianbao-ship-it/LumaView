@@ -559,7 +559,11 @@ impl App {
         self.tip = false;
         self.focus = Action::None;
         if self.edge_controls() {
+            let direct = self.over_arrow();
             self.overlay.file_changed(self.mouse, Instant::now());
+            if direct {
+                self.overlay.input(self.mouse, Instant::now());
+            }
         }
         self.drawn = false;
         self.click = None;
@@ -1269,7 +1273,6 @@ impl App {
     fn side_target(&self) -> Option<SideNav> {
         if self.files.len() < 2
             || self.kind == Kind::Doc
-            || self.loading
             || self.error.is_some()
             || self.popup.is_some()
             || self.pick().0 != Action::Area
@@ -1806,7 +1809,7 @@ impl App {
             shell::MOUSE_LEAVE if self.drag.is_none() => {
                 // Disabled mpv children can report a leave while the mouse is
                 // still over the viewer. Only a real departure cancels dwell.
-                if self.edge_controls() || self.front() {
+                if self.edge_controls() || self.front() || self.arrow_layer.is_some() {
                     // An unavailable pointer (e.g. the desktop was locked) is
                     // not evidence that it has actually crossed a window edge.
                     let Some(p) = shell::cursor_point(self.hwnd, self.d) else {
