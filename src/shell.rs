@@ -720,7 +720,7 @@ pub fn run() -> Result<()> {
     }
 }
 
-pub fn save_dialog(hwnd: HWND, path: &std::path::Path, new_file: bool) -> Result<Option<PathBuf>> {
+pub fn save_dialog(hwnd: HWND, path: &std::path::Path) -> Result<Option<PathBuf>> {
     unsafe {
         let dlg: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)?;
         dlg.SetOptions(
@@ -746,14 +746,12 @@ pub fn save_dialog(hwnd: HWND, path: &std::path::Path, new_file: bool) -> Result
                 pszSpec: w!("*.md"),
             },
         ])?;
-        if !new_file {
-            if let Some(parent) = path.parent() {
-                if let Ok(folder) = SHCreateItemFromParsingName::<_, _, IShellItem>(
-                    &HSTRING::from(parent.as_os_str()),
-                    None,
-                ) {
-                    let _ = dlg.SetFolder(&folder);
-                }
+        if let Some(parent) = path.parent() {
+            if let Ok(folder) = SHCreateItemFromParsingName::<_, _, IShellItem>(
+                &HSTRING::from(parent.as_os_str()),
+                None,
+            ) {
+                let _ = dlg.SetFolder(&folder);
             }
         }
         dlg.SetDefaultExtension(&HSTRING::from(

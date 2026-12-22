@@ -1,5 +1,7 @@
 //! Fluent-inspired surfaces. All dimensions are in DIPs, including the hit rectangles.
 use super::*;
+#[path = "dialog.rs"]
+mod dialog;
 use crate::paint::{BOLD, CENTER, LATIN, LEFT, RIGHT};
 use Rect as R;
 
@@ -1095,7 +1097,7 @@ impl App {
                         },
                     );
                 }
-                let accent = over || row.cmd == context::Command::MiDrop;
+                let accent = over || row.cmd == context::Command::MiDrop || row.icon == '\u{e73e}';
                 c.icon(
                     row.icon,
                     sq(23., r.cy(), 22.),

@@ -98,21 +98,8 @@ impl App {
             return;
         }
         let mut rows = Vec::new();
-        let mut top = speed::PAD;
-        let mut add = |cmd, icon, label, key, group| {
-            if group {
-                top += 9.;
-            }
-            rows.push(Row {
-                cmd,
-                icon,
-                label,
-                key,
-                group,
-                top,
-            });
-            top += speed::ROW;
-        };
+        let mut add =
+            |cmd, icon, label, key, group| Row::push(&mut rows, cmd, icon, label, key, group);
         if self.active() {
             add(File, '\u{e8c8}', "复制当前文件", "", false);
             add(PathText, '\u{e71b}', "复制文件路径", "", false);
@@ -164,6 +151,10 @@ impl App {
 
     pub(super) fn run_context(&mut self, cmd: Command) {
         match cmd {
+            Command::SaveAs(utf8) => {
+                self.save_text(true, utf8);
+            }
+            Command::Encoding(manual) => self.apply_encoding(manual),
             Command::File => self.copy_current(true),
             Command::PathText => self.copy_current(false),
             Command::Selection => {
@@ -204,6 +195,8 @@ impl App {
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Command {
+    SaveAs(bool),
+    Encoding(Option<crate::document::Codec>),
     File,
     PathText,
     Selection,
@@ -220,6 +213,30 @@ pub(super) struct Row {
     pub key: &'static str,
     pub top: f32,
     pub group: bool,
+}
+impl Row {
+    pub fn push(
+        rows: &mut Vec<Self>,
+        cmd: Command,
+        icon: char,
+        label: &'static str,
+        key: &'static str,
+        group: bool,
+    ) {
+        let top =
+            rows.last().map_or(speed::PAD, |r| r.top + speed::ROW) + if group { 9. } else { 0. };
+        rows.push(Self {
+            cmd,
+            icon,
+            label,
+            key,
+            group,
+            top,
+        });
+    }
+    pub fn is_dock_item(&self) -> bool {
+        matches!(self.cmd, Command::SaveAs(_) | Command::Encoding(_))
+    }
 }
 pub(super) const WIDTH: f32 = 222.;
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};

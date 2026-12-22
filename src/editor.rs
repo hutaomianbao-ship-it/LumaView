@@ -1,13 +1,13 @@
 //! Native text surfaces, loaded on demand so image opens don't load RichEdit.
 //! The source control lives across preview switches, preserving undo and caret.
 use crate::{
-    document::{Codec, Document, CHOICES, MAX},
+    document::{Document, MAX},
     markdown,
     model::{extension, Rect},
 };
 use std::{mem::size_of, path::Path, sync::OnceLock};
 use windows::{
-    core::{w, HSTRING},
+    core::w,
     Win32::{
         Foundation::*,
         System::LibraryLoader::{GetModuleHandleW, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32},
@@ -361,41 +361,5 @@ impl Editor {
             self.draw_preview()?
         }
         Ok(())
-    }
-    pub fn encoding_menu(&self, point: POINT) -> Option<Option<Codec>> {
-        unsafe {
-            let menu = CreatePopupMenu().ok()?;
-            let _ = AppendMenuW(menu, MF_STRING, 1, w!("自动检测编码"));
-            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
-            for (idx, c) in CHOICES.iter().enumerate() {
-                let flags = if self.doc.codec == *c {
-                    MF_CHECKED
-                } else {
-                    MF_STRING
-                };
-                let label = if idx == 1 {
-                    "GB18030  /  GBK  /  GB2312"
-                } else {
-                    c.label()
-                };
-                let _ = AppendMenuW(menu, flags, idx + 2, &HSTRING::from(label));
-            }
-            let cmd = TrackPopupMenu(
-                menu,
-                TPM_RETURNCMD | TPM_BOTTOMALIGN | TPM_CENTERALIGN,
-                point.x,
-                point.y,
-                0,
-                self.parent,
-                None,
-            )
-            .0;
-            let _ = DestroyMenu(menu);
-            match cmd {
-                1 => Some(None),
-                n if n >= 2 => CHOICES.get(n as usize - 2).copied().map(Some),
-                _ => None,
-            }
-        }
     }
 }

@@ -2,10 +2,10 @@
 //! run separately and carry IDs, so late results cannot replace a newer edit.
 use super::*;
 use crate::{
-    document::Document,
+    document::{Codec, Document, CHOICES},
     editor::{markdown_file, Editor},
 };
-use windows::{core::w, Win32::Graphics::Gdi::ClientToScreen};
+use context::{Command, Row};
 
 impl App {
     pub(super) fn edited(&self) -> bool {
@@ -16,16 +16,6 @@ impl App {
             ed.focus()
         }
     }
-    fn warn_text(&self, text: &str) {
-        unsafe {
-            MessageBoxW(
-                self.hwnd,
-                &HSTRING::from(text),
-                w!("映格 · 文本编辑"),
-                MB_OK | MB_ICONWARNING,
-            );
-        }
-    }
     pub(super) fn confirm_edits(&mut self) -> bool {
         if !self.edited() {
             return true;
@@ -33,21 +23,10 @@ impl App {
         if self.editor.as_ref().is_some_and(|e| e.text() == e.doc.text) {
             return true;
         }
-        let caption = format!(
-            "要保存对“{}”的修改吗？\n\n选择“否”会放弃本次编辑。",
-            name(&self.files[self.index])
-        );
-        let choice = unsafe {
-            MessageBoxW(
-                self.hwnd,
-                &HSTRING::from(caption),
-                w!("映格 · 尚未保存"),
-                MB_YESNOCANCEL | MB_ICONQUESTION,
-            )
-        };
+        let choice = self.ask_save(&name(&self.files[self.index]));
         match choice {
-            IDYES => self.save_text(false, false),
-            IDNO => true,
+            1 => self.save_text(false, false),
+            7 => true,
             _ => {
                 self.refocus();
                 false
@@ -118,10 +97,38 @@ impl App {
         if ed.new_file || ed.doc.binary_plist {
             return;
         }
-        let point = self.menu_location(Action::Encoding);
-        let Some(manual) = ed.encoding_menu(point) else {
-            return;
-        };
+        let mut rows = vec![];
+        Row::push(
+            &mut rows,
+            Command::Encoding(None),
+            '\u{e721}',
+            "自动检测编码",
+            "",
+            false,
+        );
+        let mut selected = 0;
+        for &codec in CHOICES {
+            let checked = ed.doc.codec == codec;
+            if checked {
+                selected = rows.len();
+            }
+            let label = if codec.label() == "GB18030" {
+                "GB18030 / GBK / GB2312"
+            } else {
+                codec.label()
+            };
+            Row::push(
+                &mut rows,
+                Command::Encoding(Some(codec)),
+                if checked { '\u{e73e}' } else { ' ' },
+                label,
+                "",
+                codec == Codec::Utf8,
+            );
+        }
+        self.text_popup(Action::Encoding, rows, selected);
+    }
+    pub(super) fn apply_encoding(&mut self, manual: Option<Codec>) {
         if !self.confirm_edits() {
             return;
         }
@@ -142,44 +149,50 @@ impl App {
             Err(e) => self.warn_text(&e),
         }
     }
-    fn menu_location(&self, action: Action) -> POINT {
+    fn text_popup(&mut self, action: Action, rows: Vec<Row>, selected: usize) {
         let (x, y) = self
             .hits
             .iter()
             .find(|h| h.action == action)
-            .map(|h| (h.rect.cx(), h.rect.y - 4.))
-            .unwrap_or((self.w * 0.5, self.h - 60.));
-        let mut pt = POINT {
-            x: (x * self.d) as _,
-            y: (y * self.d) as _,
-        };
-        unsafe {
-            let _ = ClientToScreen(self.hwnd, &mut pt);
+            .map(|h| (h.rect.cx(), h.rect.y))
+            .unwrap_or((self.w * 0.5, self.h - 54.));
+        self.tip = false;
+        match speed::Menu::new(
+            self.hwnd,
+            Rect::new(x, y, 0., 0.),
+            self.d,
+            self.full(),
+            selected,
+            self.focus == action,
+            rows,
+        ) {
+            Ok(menu) => {
+                self.popup = Some(menu);
+                self.paint_popup();
+                self.redraw();
+            }
+            Err(_) => self.hint("无法打开文档菜单"),
         }
-        pt
     }
     pub(super) fn save_options(&mut self) {
-        let point = self.menu_location(Action::SaveMore);
-        let choice = unsafe {
-            let Ok(menu) = CreatePopupMenu() else { return };
-            let _ = AppendMenuW(menu, MF_STRING, 1, w!("另存为…\tCtrl+Shift+S"));
-            let _ = AppendMenuW(menu, MF_STRING, 2, w!("另存为 UTF-8…"));
-            let action = TrackPopupMenu(
-                menu,
-                TPM_RETURNCMD | TPM_BOTTOMALIGN | TPM_RIGHTALIGN,
-                point.x,
-                point.y,
-                0,
-                self.hwnd,
-                None,
-            )
-            .0;
-            let _ = DestroyMenu(menu);
-            action
-        };
-        if choice > 0 {
-            self.save_text(true, choice == 2);
-        }
+        let mut rows = vec![];
+        Row::push(
+            &mut rows,
+            Command::SaveAs(false),
+            '\u{e792}',
+            "另存为…",
+            "Ctrl+Shift+S",
+            false,
+        );
+        Row::push(
+            &mut rows,
+            Command::SaveAs(true),
+            '\u{e8a1}',
+            "另存为 UTF-8…",
+            "",
+            false,
+        );
+        self.text_popup(Action::SaveMore, rows, 0);
     }
     pub(super) fn save_text(&mut self, save_as: bool, utf8: bool) -> bool {
         let Some(ed) = self.editor.as_ref() else {
@@ -191,7 +204,7 @@ impl App {
         }
         let current = &self.files[self.index];
         let path = if save_as || ed.new_file {
-            match shell::save_dialog(self.hwnd, current, ed.new_file) {
+            match self.save_target(current, ed.new_file, utf8) {
                 Ok(Some(dest)) => dest,
                 Ok(None) => return false,
                 Err(e) => {
@@ -215,7 +228,7 @@ impl App {
         }
         let ed = self.editor.as_mut().unwrap();
         if let Err(e) = ed.doc.save(&path, &source, same, utf8) {
-            self.warn_text(&format!("无法保存文件。\n\n{e}"));
+            self.warn_text(&format!("无法保存文件。\n{e}"));
             return false;
         }
         ed.clean();

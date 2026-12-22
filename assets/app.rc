@@ -3,8 +3,8 @@
 102 CURSOR "assets/grab.cur"
 103 CURSOR "assets/grabbing.cur"
 1 VERSIONINFO
-FILEVERSION 1,4,5,0
-PRODUCTVERSION 1,4,5,0
+FILEVERSION 1,4,6,0
+PRODUCTVERSION 1,4,6,0
 FILETYPE 1
 BEGIN
  BLOCK "StringFileInfo"
@@ -14,8 +14,8 @@ BEGIN
    VALUE "ProductName", "映格 LumaView"
    VALUE "FileDescription", "映格 · 图片、视频、音乐与文本"
    VALUE "OriginalFilename", "LumaView.exe"
-   VALUE "FileVersion", "1.4.5"
-   VALUE "ProductVersion", "1.4.5"
+   VALUE "FileVersion", "1.4.6"
+   VALUE "ProductVersion", "1.4.6"
   END
  END
  BLOCK "VarFileInfo"

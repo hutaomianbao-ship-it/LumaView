@@ -66,6 +66,7 @@ pub(super) struct Menu {
     pub hover: Option<usize>,
     pub selected: usize,
     pub pressed: Option<usize>,
+    keyboard_focus: bool,
     top_left: (i32, i32),
     scale: f32,
 }
@@ -122,7 +123,12 @@ impl Menu {
                 (px(WIDTH), px(HEIGHT))
             };
             let gap = px(6.);
-            let center = if context {
+            let center = if rows.first().is_some_and(context::Row::is_dock_item) {
+                POINT {
+                    x: center.x,
+                    y: center.y - height / 2 - gap,
+                }
+            } else if context {
                 POINT {
                     x: center.x + width / 2,
                     y: center.y + height / 2,
@@ -136,7 +142,11 @@ impl Menu {
                 WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
                 class,
                 if context {
-                    w!("文件菜单")
+                    match rows[0].cmd {
+                        context::Command::SaveAs(_) => w!("保存选项"),
+                        context::Command::Encoding(_) => w!("选择编码"),
+                        _ => w!("文件菜单"),
+                    }
                 } else {
                     w!("播放速度")
                 },
@@ -172,6 +182,7 @@ impl Menu {
                 selected,
                 hover: keyboard.then_some(selected),
                 pressed: None,
+                keyboard_focus: keyboard,
             })
         }
     }
@@ -307,6 +318,12 @@ impl App {
             }
             WM_MOUSEMOVE => {
                 let row = menu.hit(l);
+                // A captured move outside the popup (including synthetic
+                // moves from Windows) must not reset the keyboard choice.
+                if menu.keyboard_focus && row.is_none() {
+                    return true;
+                }
+                menu.keyboard_focus = false;
                 if menu.hover != row {
                     menu.hover = row;
                     self.paint_popup();
@@ -314,6 +331,7 @@ impl App {
                 }
             }
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+                menu.keyboard_focus = false;
                 menu.pressed = menu.hit(l);
                 if menu.pressed.is_none() {
                     self.dismiss_popup();
@@ -345,6 +363,7 @@ impl App {
                 }
                 VK_1 | VK_NUMPAD1 if menu.rows.is_empty() => self.choose_popup(NORMAL_SPEED),
                 k @ (VK_UP | VK_DOWN | VK_HOME | VK_END) => {
+                    menu.keyboard_focus = true;
                     menu.hover = Some(match k {
                         VK_HOME => 0,
                         VK_END => menu.last(),
