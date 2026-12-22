@@ -166,6 +166,9 @@ unsafe fn hit(hwnd: HWND, p: LPARAM) -> u32 {
     }
 }
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if let Some(r) = crate::tray::handle(hwnd, msg, w, l) {
+        return r;
+    }
     match msg {
         // The title is part of our Direct2D scene. During a style change
         // DefWindowProc can otherwise paint a temporary system caption.
@@ -245,10 +248,31 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
             // Let the system end native menu tracking and release capture.
             return DefWindowProcW(hwnd, msg, w, l);
         }
-        WM_MOVE | WM_RBUTTONDOWN | WM_CONTEXTMENU | WM_SIZE | WM_KEYDOWN | WM_KEYUP
-        | WM_COMMAND | WM_SETFOCUS | WM_KILLFOCUS | WM_LBUTTONDOWN | WM_LBUTTONUP
-        | WM_LBUTTONDBLCLK | WM_MOUSEMOVE | WM_MOUSEWHEEL | WM_CAPTURECHANGED | MOUSE_LEAVE
-        | WM_TIMER | WM_DROPFILES | WM_CLOSE | WM_APP | PICK | DOC_MOTION | POPUP_PAINT => {}
+        WM_MOVE
+        | WM_RBUTTONDOWN
+        | WM_CONTEXTMENU
+        | WM_SIZE
+        | WM_KEYDOWN
+        | WM_KEYUP
+        | WM_COMMAND
+        | WM_SETFOCUS
+        | WM_KILLFOCUS
+        | WM_LBUTTONDOWN
+        | WM_LBUTTONUP
+        | WM_LBUTTONDBLCLK
+        | WM_MOUSEMOVE
+        | WM_MOUSEWHEEL
+        | WM_CAPTURECHANGED
+        | MOUSE_LEAVE
+        | WM_TIMER
+        | WM_DROPFILES
+        | WM_CLOSE
+        | WM_APP
+        | PICK
+        | DOC_MOTION
+        | POPUP_PAINT
+        | crate::tray::OPEN
+        | crate::tray::QUIT => {}
         _ => return DefWindowProcW(hwnd, msg, w, l),
     }
     dispatch(msg, w, l);
@@ -624,6 +648,14 @@ pub fn grab(held: bool, dpi: f32) -> Option<HCURSOR> {
     }
 }
 pub fn run() -> Result<()> {
+    let background = std::env::args_os().nth(1).is_some_and(|s| s == "--tray");
+    let args: Vec<_> = std::env::args_os()
+        .skip(if background { 2 } else { 1 })
+        .filter_map(|s| std::path::absolute(s).ok())
+        .collect();
+    let Some(_instance) = crate::tray::instance(&args, background)? else {
+        return Ok(());
+    };
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
@@ -698,16 +730,16 @@ pub fn run() -> Result<()> {
         );
         DragAcceptFiles(main, true);
         let mut app = App::new(main, host);
-        let args = std::env::args_os()
-            .skip(1)
-            .filter_map(|p| std::path::absolute(p).ok())
-            .collect::<Vec<_>>();
         if !args.is_empty() {
             app.open(args)
         }
         APP.with_borrow_mut(|a| *a = Some(app));
-        let _ = ShowWindow(main, SW_SHOWNORMAL);
-        let _ = UpdateWindow(main);
+        crate::tray::install(main);
+        crate::wallpaper::restore();
+        if !background {
+            let _ = ShowWindow(main, SW_SHOWNORMAL);
+            let _ = UpdateWindow(main);
+        }
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
             if (matches!(msg.message, WM_KEYDOWN | WM_KEYUP)
@@ -720,6 +752,7 @@ pub fn run() -> Result<()> {
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
+        crate::wallpaper::shutdown();
         APP.with_borrow_mut(|s| *s = None);
         CoUninitialize();
         Ok(())

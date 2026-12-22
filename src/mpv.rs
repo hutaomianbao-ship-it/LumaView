@@ -277,6 +277,7 @@ pub enum Command {
     Wallpaper(u64),
     Open(u64, PathBuf, Kind, Options),
     Stop,
+    Pause,
     Toggle,
     Jump(f64),
     Seek(f64),
@@ -407,6 +408,10 @@ impl Player {
                 }
             }
             _ if !self.loaded => {}
+            Pause => {
+                self.restore();
+                self.api.paused(true)
+            }
             Toggle => {
                 self.restore();
                 if self.api.flag(c"eof-reached") {

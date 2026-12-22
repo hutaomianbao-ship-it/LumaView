@@ -1,4 +1,4 @@
-[**⬇ 下载最新版 · Windows x64 便携版（v1.4.16）**](https://github.com/hutaomianbao-ship-it/LumaView/releases/download/v1.4.16/LumaView-1.4.16-windows-x64.zip)　·　[更新说明与校验文件](https://github.com/hutaomianbao-ship-it/LumaView/releases/latest)　·　[历史版本](https://github.com/hutaomianbao-ship-it/LumaView/releases)
+[**⬇ 下载最新版 · Windows x64 便携版（v1.4.17）**](https://github.com/hutaomianbao-ship-it/LumaView/releases/download/v1.4.17/LumaView-1.4.17-windows-x64.zip)　·　[更新说明与校验文件](https://github.com/hutaomianbao-ship-it/LumaView/releases/latest)　·　[历史版本](https://github.com/hutaomianbao-ship-it/LumaView/releases)
 
 # LumaView · 映格
 
@@ -11,6 +11,12 @@
 右键图片，选择「设置为桌面壁纸」。右键视频，可以选择「将当前帧设为壁纸」保存静态画面，也可以选择「设为动态壁纸」循环播放。关闭查看窗口后，动态壁纸仍会播放。右键选择「停止动态壁纸」可恢复原桌面。
 
 要换一段视频，右键新视频，选择「替换当前动态壁纸」。
+
+## 托盘与开机自启
+
+重复打开文件会复用同一个窗口。点 × 后，普通播放暂停，窗口隐藏到系统托盘。左键点击托盘图标重新打开，右键选择「退出 LumaView」彻底退出。
+
+右键托盘图标，勾选「开机自启」，登录 Windows 后即可在后台恢复上次启用的动态壁纸。请保留原视频和程序路径。选择「停止动态壁纸」会清除自动恢复记录。更新便携版前，请先从托盘退出。
 
 ## 界面预览
 
@@ -152,18 +158,18 @@ cargo clippy --locked --all-targets -- -D warnings
 可选的窗口测试使用 Python 3.10 以上版本的标准库，在本机桌面上运行，仅控制测试启动的窗口。可追加 `--video "视频路径"`，使用时长至少 25 秒且可定位的本地视频验证播放控制。
 
 ```powershell
-python scripts/smoke.py dist/LumaView-1.4.16-windows-x64/LumaView.exe
-python scripts/dialog_smoke.py dist/LumaView-1.4.16-windows-x64/LumaView.exe
-python scripts/doc_music_smoke.py dist/LumaView-1.4.16-windows-x64/LumaView.exe
-python scripts/dock_smoke.py dist/LumaView-1.4.16-windows-x64/LumaView.exe --video "本地测试视频.mp4"
-python scripts/compact_smoke.py dist/LumaView-1.4.16-windows-x64/LumaView.exe
-python scripts/layout_smoke.py dist/LumaView-1.4.16-windows-x64/LumaView.exe --video "本地测试视频.mp4"
-python scripts/context_smoke.py dist/LumaView-1.4.16-windows-x64/LumaView.exe "本地测试视频.mp4"
-python scripts/side_smoke.py dist/LumaView-1.4.16-windows-x64/LumaView.exe --video "本地测试视频.mp4"
-python scripts/fullscreen_smoke.py dist/LumaView-1.4.16-windows-x64/LumaView.exe --video "本地测试视频.mp4"
-python scripts/speed_smoke.py dist/LumaView-1.4.16-windows-x64/LumaView.exe "本地测试视频.mp4"
+python scripts/smoke.py dist/LumaView-1.4.17-windows-x64/LumaView.exe
+python scripts/dialog_smoke.py dist/LumaView-1.4.17-windows-x64/LumaView.exe
+python scripts/doc_music_smoke.py dist/LumaView-1.4.17-windows-x64/LumaView.exe
+python scripts/dock_smoke.py dist/LumaView-1.4.17-windows-x64/LumaView.exe --video "本地测试视频.mp4"
+python scripts/compact_smoke.py dist/LumaView-1.4.17-windows-x64/LumaView.exe
+python scripts/layout_smoke.py dist/LumaView-1.4.17-windows-x64/LumaView.exe --video "本地测试视频.mp4"
+python scripts/context_smoke.py dist/LumaView-1.4.17-windows-x64/LumaView.exe "本地测试视频.mp4"
+python scripts/side_smoke.py dist/LumaView-1.4.17-windows-x64/LumaView.exe --video "本地测试视频.mp4"
+python scripts/fullscreen_smoke.py dist/LumaView-1.4.17-windows-x64/LumaView.exe --video "本地测试视频.mp4"
+python scripts/speed_smoke.py dist/LumaView-1.4.17-windows-x64/LumaView.exe "本地测试视频.mp4"
 # 以下测试还需要 FFmpeg，用于生成临时视频，检查显示比例及悬浮条区域。
-python scripts/fill_smoke.py dist/LumaView-1.4.16-windows-x64/LumaView.exe
+python scripts/fill_smoke.py dist/LumaView-1.4.17-windows-x64/LumaView.exe
 ```
 
 UI 的间距、控件分组和键盘焦点参考 [WinUI Gallery](https://github.com/microsoft/WinUI-Gallery) 与 [Fluent 2 工具栏使用指南](https://fluent2.microsoft.design/components/web/react/core/toolbar/usage)。图片导航和视频控件的交互参考了[果核看图](https://pic.ghxi.com/zh/docs/viewing)和 [IINA](https://iina.io/)。首页插画由项目内的 scripts/art.cjs 绘制。项目许可为 GPL-3.0-or-later，见 `LICENSE`。依赖说明见 `THIRD-PARTY-NOTICES.txt` 和 `RUST-LICENSES.txt`。

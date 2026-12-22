@@ -61,16 +61,8 @@ fn trace(s: &str) {
 }
 mod app;
 mod shell;
+mod tray;
 fn main() {
-    let mut args = std::env::args_os().skip(1);
-    if args.next().as_deref() == Some(std::ffi::OsStr::new("--live-wallpaper")) {
-        if let Some(path) = args.next() {
-            if let Err(e) = wallpaper::run(&PathBuf::from(path)) {
-                trace(&format!("wallpaper: {e}"));
-            }
-        }
-        return;
-    }
     trace("startup");
     if let Err(err) = shell::run() {
         use windows::{

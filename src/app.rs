@@ -1745,7 +1745,25 @@ impl App {
                 }
             }
             WM_SETCURSOR => self.cursor(),
-            WM_CLOSE => self.close(),
+            WM_CLOSE => {
+                self.dismiss_popup();
+                self.cancel();
+                if self.using_mpv {
+                    self.send(Cmd::Pause);
+                }
+                unsafe {
+                    let _ = ShowWindow(self.hwnd, SW_HIDE);
+                }
+            }
+            crate::tray::QUIT => self.close(),
+            crate::tray::OPEN => {
+                while let Some(paths) = crate::tray::next() {
+                    crate::tray::show(self.hwnd);
+                    if !paths.is_empty() {
+                        self.open(paths)
+                    }
+                }
+            }
             WM_TIMER if w.0 == 3 => {
                 unsafe {
                     let _ = KillTimer(self.hwnd, 3);

@@ -3,17 +3,12 @@ use std::{
     fs,
     io::Write,
     path::Path,
-    process::Command,
     thread::sleep,
     time::{Duration, Instant},
 };
 use windows::{
-    core::{w, HSTRING, PCWSTR},
-    Win32::{
-        Foundation::*,
-        System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE},
-        UI::{HiDpi::*, WindowsAndMessaging::*},
-    },
+    core::{w, HSTRING},
+    Win32::{Foundation::*, UI::WindowsAndMessaging::*},
 };
 
 pub fn bitmap(path: &Path, p: &Pixels) -> bool {
@@ -80,49 +75,77 @@ pub fn save(tx: Inbox, ext: &str, write: impl FnOnce(&Path) -> bool) {
     }));
 }
 
-const NAME: PCWSTR = w!("LumaView.Wallpaper.92E471");
-fn control() -> Option<HWND> {
-    unsafe { FindWindowW(w!("Static"), NAME).ok() }
+use std::sync::{
+    atomic::{AtomicBool, AtomicU64, Ordering},
+    mpsc, Mutex,
+};
+static SERIAL: Mutex<()> = Mutex::new(());
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+static ACTIVE: AtomicBool = AtomicBool::new(false);
+fn saved() -> std::path::PathBuf {
+    crate::tray::dir().join("live-video.txt")
 }
 pub fn running() -> bool {
-    control().is_some()
+    ACTIVE.load(Ordering::SeqCst)
 }
-pub fn stop() {
-    if let Some(h) = control() {
-        unsafe {
-            let _ = PostMessageW(h, WM_CLOSE, WPARAM(0), LPARAM(0));
+pub fn shutdown() {
+    GENERATION.fetch_add(1, Ordering::SeqCst);
+    for _ in 0..80 {
+        if SERIAL.try_lock().is_ok() {
+            break;
         }
+        sleep(Duration::from_millis(25));
+    }
+}
+static SETTINGS: Mutex<()> = Mutex::new(());
+pub fn stop() {
+    let _settings = SETTINGS.lock().unwrap();
+    GENERATION.fetch_add(1, Ordering::SeqCst);
+    ACTIVE.store(false, Ordering::SeqCst);
+    let _ = fs::remove_file(saved());
+}
+pub fn restore() {
+    if let Ok(file) = fs::read_to_string(saved()) {
+        let path = std::path::PathBuf::from(file);
+        let id = GENERATION.load(Ordering::SeqCst);
+        std::thread::spawn(move || {
+            for _ in 0..15 {
+                if GENERATION.load(Ordering::SeqCst) != id {
+                    return;
+                }
+                if path.is_file() && play(&path, id, None) {
+                    return;
+                }
+                sleep(Duration::from_secs(2));
+            }
+        });
     }
 }
 pub fn launch(path: &Path) -> bool {
     if !path.is_file() {
         return false;
     }
-    let Ok(exe) = std::env::current_exe() else {
-        return false;
-    };
-    let Ok(mut child) = Command::new(exe).arg("--live-wallpaper").arg(path).spawn() else {
-        return false;
-    };
-    for _ in 0..200 {
-        if let Some(h) = control() {
-            let mut pid = 0;
-            unsafe {
-                GetWindowThreadProcessId(h, Some(&mut pid));
-            }
-            if pid == child.id() {
-                return true;
-            }
-        }
-        if let Ok(Some(_)) = child.try_wait() {
-            return false;
-        }
-        sleep(Duration::from_millis(50));
-    }
-    let _ = child.kill();
-    false
+    let id = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
+    let path = path.to_owned();
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        play(&path, id, Some(tx));
+    });
+    rx.recv().is_ok()
 }
-
+fn play(path: &Path, id: u64, tx: Option<mpsc::Sender<()>>) -> bool {
+    let _lock = SERIAL.lock().unwrap();
+    if GENERATION.load(Ordering::SeqCst) != id {
+        return false;
+    }
+    let result = unsafe { run_inner(path, id, tx) };
+    ACTIVE.store(false, Ordering::SeqCst);
+    if let Err(e) = result {
+        crate::trace(&format!("wallpaper {e}"));
+        return false;
+    }
+    true
+}
 // Windows 11 raised desktop puts the icon view and wallpaper under Progman.
 // Earlier Explorer builds provide a separate WorkerW behind the icon host.
 unsafe fn desktop() -> windows::core::Result<(HWND, HWND)> {
@@ -155,47 +178,11 @@ unsafe fn desktop() -> windows::core::Result<(HWND, HWND)> {
         )?;
     }
 }
-pub fn run(path: &Path) -> Result<(), String> {
-    if !path.is_file() {
-        return Err("missing video".into());
-    }
-    unsafe { run_inner(path).map_err(|e| e.to_string()) }
-}
-// Serialize startup across viewer windows until the new controller is visible.
-fn begin_switch() -> windows::core::Result<fs::File> {
-    let dir =
-        std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or(E_FAIL)?).join("LumaView");
-    fs::create_dir_all(&dir).map_err(|_| E_FAIL)?;
-    let guard = fs::File::options()
-        .create(true)
-        .append(true)
-        .read(true)
-        .open(dir.join("wallpaper.lock"))
-        .map_err(|_| E_FAIL)?;
-    guard.lock().map_err(|_| E_FAIL)?;
-    while let Some(h) = control() {
-        unsafe {
-            let mut pid = 0;
-            GetWindowThreadProcessId(h, Some(&mut pid));
-            if pid == 0 {
-                continue;
-            }
-            let process = OpenProcess(PROCESS_SYNCHRONIZE, false, pid)?;
-            let posted = PostMessageW(h, WM_CLOSE, WPARAM(0), LPARAM(0));
-            let exited = WaitForSingleObject(process, 3500) == WAIT_OBJECT_0;
-            let _ = CloseHandle(process);
-            if !exited {
-                posted?;
-                return Err(E_FAIL.into());
-            }
-            crate::trace("previous wallpaper exited");
-        }
-    }
-    Ok(guard)
-}
-unsafe fn run_inner(path: &Path) -> windows::core::Result<()> {
-    let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-    let mut switch = Some(begin_switch()?);
+unsafe fn run_inner(
+    path: &Path,
+    id: u64,
+    mut tx: Option<mpsc::Sender<()>>,
+) -> windows::core::Result<()> {
     let (parent, after) = desktop()?;
     let mut r = RECT::default();
     GetClientRect(parent, &mut r)?;
@@ -227,7 +214,8 @@ unsafe fn run_inner(path: &Path) -> windows::core::Result<()> {
     if !api.cmd(&["loadfile", &path.to_string_lossy(), "replace"]) {
         return Err(E_FAIL.into());
     }
-    let mut controller = None;
+    let mut visible = false;
+    let start = Instant::now();
     let mut last = Instant::now();
     loop {
         let mut m = MSG::default();
@@ -237,14 +225,17 @@ unsafe fn run_inner(path: &Path) -> windows::core::Result<()> {
             }
             DispatchMessageW(&m);
         }
-        if !IsWindow(host).as_bool() || controller.is_some_and(|h: HWND| !IsWindow(h).as_bool()) {
+        if GENERATION.load(Ordering::SeqCst) != id {
             break;
+        }
+        if !IsWindow(host).as_bool() || (!visible && start.elapsed() > Duration::from_secs(10)) {
+            return Err(E_FAIL.into());
         }
         let (ready, failed) = api.drain();
         if failed {
             return Err(E_FAIL.into());
         }
-        if controller.is_none() && ready {
+        if !visible && ready {
             SetWindowPos(
                 host,
                 after,
@@ -254,21 +245,16 @@ unsafe fn run_inner(path: &Path) -> windows::core::Result<()> {
                 r.bottom,
                 SWP_NOACTIVATE | SWP_SHOWWINDOW,
             )?;
-            controller = Some(CreateWindowExW(
-                WS_EX_TOOLWINDOW,
-                w!("Static"),
-                NAME,
-                WS_POPUP,
-                0,
-                0,
-                0,
-                0,
-                None,
-                None,
-                None,
-                None,
-            )?);
-            drop(switch.take());
+            visible = true;
+            let _settings = SETTINGS.lock().unwrap();
+            if GENERATION.load(Ordering::SeqCst) != id {
+                break;
+            }
+            ACTIVE.store(true, Ordering::SeqCst);
+            if let Some(sender) = tx.take() {
+                let _ = fs::write(saved(), path.to_string_lossy().as_bytes());
+                let _ = sender.send(());
+            }
             crate::trace("wallpaper ready");
         }
         if last.elapsed() > Duration::from_secs(1) {
