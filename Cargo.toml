@@ -1,0 +1,49 @@
+[package]
+name = "lumaview"
+version = "1.4.4"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "A native image, video and music player and text editor for Windows"
+
+[dependencies]
+chardetng = "0.1.17"
+encoding_rs = "0.8"
+pulldown-cmark = { version = "0.13", default-features = false }
+lofty = "0.22"
+libloading = "0.8"
+resvg = { version = "0.45.1", default-features = false, features = ["text","raster-images"] }
+windows = { version = "0.58", features = [
+    "Foundation_Numerics",
+    "Win32_Foundation",
+    "Win32_Graphics_Direct2D_Common",
+    "Win32_Graphics_DirectWrite",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Imaging",
+    "Win32_Storage_FileSystem",
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Variant",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_Controls_RichEdit",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+plist = { version = "=1.10.5", features = ["enable_unstable_features_that_may_break_with_minor_version_bumps"], default-features = false }
+
+[build-dependencies]
+embed-resource = "3"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"
+
+

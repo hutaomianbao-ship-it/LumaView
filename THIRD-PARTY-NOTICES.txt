@@ -1,0 +1,31 @@
+映格 LumaView 1.4.4
+应用程序采用 GPL-3.0-or-later，见 LICENSE。应用源码和构建脚本随单独的源码包提供。
+
+libmpv-2.dll  /  mpv Windows x86_64  /  20261210  /  afd386480c
+本包动态加载原版 libmpv-2.dll。mpv 默认构建使用 GPL-2.0-or-later。
+项目及源码    https://github.com/mpv-player/mpv/tree/afd386480c
+构建脚本      https://github.com/shinchiro/mpv-winbuild-cmake
+构建发布页    https://github.com/shinchiro/mpv-winbuild-cmake/releases/tag/20261210
+归档文件      mpv-dev-x86_64-20261210-git-afd386480c.7z
+归档 SHA-256  9f7cb0c52e4e1297aa5ab2e33fe59273b81646a8d93b9361042d8d4c875d3af5
+DLL SHA-256   0cdea144d82472c0fa7b74e6184d30cbea123d2bcad9f4f8dec9bded4fccb62a
+FFmpeg        https://ffmpeg.org/download.html
+
+Rust 依赖的版本记录在 Cargo.lock，许可证及声明收录在 RUST-LICENSES.txt。
+在构建环境执行 python scripts/notices.py 可重新收集 Rust 依赖的声明。
+
+mpv client.h / ISC
+/* Copyright (C) 2017 the mpv developers
+ *
+ * Permission to use, copy, modify, and/or distribute this software for any
+ * purpose with or without fee is hereby granted, provided that the above
+ * copyright notice and this permission notice appear in all copies.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+ * WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+ * MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ * ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+ * WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ * ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+ * OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+ */
