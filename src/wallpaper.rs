@@ -11,6 +11,7 @@ use windows::{
     core::{w, HSTRING, PCWSTR},
     Win32::{
         Foundation::*,
+        System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE},
         UI::{HiDpi::*, WindowsAndMessaging::*},
     },
 };
@@ -160,8 +161,41 @@ pub fn run(path: &Path) -> Result<(), String> {
     }
     unsafe { run_inner(path).map_err(|e| e.to_string()) }
 }
+// Serialize startup across viewer windows until the new controller is visible.
+fn begin_switch() -> windows::core::Result<fs::File> {
+    let dir =
+        std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or(E_FAIL)?).join("LumaView");
+    fs::create_dir_all(&dir).map_err(|_| E_FAIL)?;
+    let guard = fs::File::options()
+        .create(true)
+        .append(true)
+        .read(true)
+        .open(dir.join("wallpaper.lock"))
+        .map_err(|_| E_FAIL)?;
+    guard.lock().map_err(|_| E_FAIL)?;
+    while let Some(h) = control() {
+        unsafe {
+            let mut pid = 0;
+            GetWindowThreadProcessId(h, Some(&mut pid));
+            if pid == 0 {
+                continue;
+            }
+            let process = OpenProcess(PROCESS_SYNCHRONIZE, false, pid)?;
+            let posted = PostMessageW(h, WM_CLOSE, WPARAM(0), LPARAM(0));
+            let exited = WaitForSingleObject(process, 3500) == WAIT_OBJECT_0;
+            let _ = CloseHandle(process);
+            if !exited {
+                posted?;
+                return Err(E_FAIL.into());
+            }
+            crate::trace("previous wallpaper exited");
+        }
+    }
+    Ok(guard)
+}
 unsafe fn run_inner(path: &Path) -> windows::core::Result<()> {
     let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    let mut switch = Some(begin_switch()?);
     let (parent, after) = desktop()?;
     let mut r = RECT::default();
     GetClientRect(parent, &mut r)?;
@@ -220,7 +254,6 @@ unsafe fn run_inner(path: &Path) -> windows::core::Result<()> {
                 r.bottom,
                 SWP_NOACTIVATE | SWP_SHOWWINDOW,
             )?;
-            stop();
             controller = Some(CreateWindowExW(
                 WS_EX_TOOLWINDOW,
                 w!("Static"),
@@ -235,6 +268,7 @@ unsafe fn run_inner(path: &Path) -> windows::core::Result<()> {
                 None,
                 None,
             )?);
+            drop(switch.take());
             crate::trace("wallpaper ready");
         }
         if last.elapsed() > Duration::from_secs(1) {

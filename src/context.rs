@@ -140,6 +140,7 @@ impl App {
         }
         let mut add =
             |cmd, icon, label, key, group| Row::push(&mut rows, cmd, icon, label, key, group);
+        let live = crate::wallpaper::running();
         if self.active()
             && !self.loading
             && self.error.is_none()
@@ -158,10 +159,20 @@ impl App {
                 true,
             );
             if movie {
-                add(Live, '\u{e714}', "设为动态壁纸", "", false);
+                add(
+                    Live,
+                    '\u{e714}',
+                    if live {
+                        "替换当前动态壁纸"
+                    } else {
+                        "设为动态壁纸"
+                    },
+                    "",
+                    false,
+                );
             }
         }
-        if crate::wallpaper::running() {
+        if live {
             add(StopLive, '\u{e71a}', "停止动态壁纸", "", false);
         }
         if self.active() {
