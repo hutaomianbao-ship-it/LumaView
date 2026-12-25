@@ -1,4 +1,7 @@
 use super::*;
+pub(super) const PREFETCH: usize = 94;
+use crate::explorer::{self, MI, WE};
+use crate::explorer::{Place, CONFIG, FOLDERS};
 use std::{mem::size_of, os::windows::ffi::OsStrExt, path::Path};
 use windows::Win32::{
     System::{DataExchange::*, Memory::*},
@@ -54,7 +57,7 @@ fn copy(hwnd: HWND, path: &Path, as_file: bool) -> windows::core::Result<()> {
     }
 }
 
-fn add_file_actions(rows: &mut Vec<Row>, selection: bool, share: bool) {
+fn add_file_actions(rows: &mut Vec<Row>, selection: bool) {
     use Command::*;
     let mut add = |cmd, icon, label, key, group| Row::push(rows, cmd, icon, label, key, group);
     add(File, '\u{e8c8}', "复制当前文件", "", false);
@@ -62,22 +65,17 @@ fn add_file_actions(rows: &mut Vec<Row>, selection: bool, share: bool) {
     if selection {
         add(Selection, '\u{e8c1}', "复制选中文字", "Ctrl+C", false);
     }
-    if share {
-        add(MiDrop, '\u{e8ea}', "使用小米互传发送到手机", "", true);
-    }
+    Row::push(rows, Command::Hub, '\u{e712}', "更多应用", "›", true);
 }
-
 #[test]
-fn optional_share_action_and_separator() {
+fn default_menu_has_one_extension_entry() {
     use Command::*;
     let mut rows = Vec::new();
-    add_file_actions(&mut rows, true, false);
-    assert!(rows.iter().map(|r| r.cmd).eq([File, PathText, Selection]));
-    assert!(rows.iter().all(|r| !r.group));
-    rows.clear();
-    add_file_actions(&mut rows, false, true);
-    assert!(rows.iter().map(|r| r.cmd).eq([File, PathText, MiDrop]));
-    assert!(rows[2].group);
+    add_file_actions(&mut rows, true);
+    assert!(rows
+        .iter()
+        .map(|r| r.cmd)
+        .eq([File, PathText, Selection, Hub]));
 }
 
 impl App {
@@ -117,9 +115,10 @@ impl App {
     }
 
     pub(super) fn context_menu(&mut self, l: LPARAM) {
-        use Command::*;
         self.cancel();
-        self.tip = false;
+        if std::mem::take(&mut self.tip) {
+            self.redraw()
+        }
         let (x, y) = shell::point(l);
         let keyboard = (x, y) == (-1, -1);
         let mut pt = POINT { x, y };
@@ -131,12 +130,59 @@ impl App {
         } else if !unsafe { ScreenToClient(self.hwnd, &mut pt) }.as_bool() {
             return;
         }
+        self.extensions.anchor = Rect::new(pt.x as f32 / self.d, pt.y as f32 / self.d, 0., 0.);
+        self.root_actions(keyboard, 0);
+        self.warm_actions();
+    }
+    fn root_actions(&mut self, keyboard: bool, page: usize) {
+        use Command::*;
         let mut rows = Vec::new();
         if self.active() {
             let selection = self.editor.as_ref().is_some_and(|ed| ed.has_selection());
-            let share =
-                !self.editor.as_ref().is_some_and(|ed| ed.new_file) && crate::midrop::installed();
-            add_file_actions(&mut rows, selection, share);
+            let saved = !self.editor.as_ref().is_some_and(|ed| ed.new_file);
+            add_file_actions(&mut rows, selection);
+            if !saved {
+                rows.pop();
+            } else {
+                let hub = rows.pop().unwrap();
+                self.extensions.shortcuts = self
+                    .extensions
+                    .pinned()
+                    .filter(|(_, name)| match name.as_str() {
+                        WE => explorer::wetype().is_some(),
+                        MI => crate::midrop::installed(),
+                        _ => true,
+                    })
+                    .collect();
+                let pins = &self.extensions.shortcuts;
+                let pages = pins.len().div_ceil(4).max(1);
+                let page = page.min(pages - 1);
+                self.extensions.root_page = page;
+                for (i, (folder, name)) in pins.iter().enumerate().skip(page * 4).take(4) {
+                    let (cmd, icon) = action_kind(*folder, name, Shortcut(i));
+                    Row::push(
+                        &mut rows,
+                        cmd,
+                        icon,
+                        "",
+                        if *folder { "文件夹" } else { "" },
+                        i == page * 4,
+                    );
+                    rows.last_mut().unwrap().label = name.clone();
+                }
+                if pages > 1 {
+                    Row::push(
+                        &mut rows,
+                        RootPage((page + 1) % pages),
+                        '\u{e72a}',
+                        "",
+                        "",
+                        false,
+                    );
+                    rows.last_mut().unwrap().label = format!("更多置顶项　{}/{}", page + 1, pages);
+                }
+                Row::push(&mut rows, Hub, hub.icon, "更多应用", "›", pins.is_empty());
+            }
         }
         let mut add =
             |cmd, icon, label, key, group| Row::push(&mut rows, cmd, icon, label, key, group);
@@ -206,12 +252,21 @@ impl App {
         }
         add(Open, '\u{e8e5}', "打开文件…", "Ctrl+O", self.active());
         add(Folder, '\u{e8b7}', "打开文件夹…", "Ctrl+Shift+O", false);
-        let anchor = Rect::new(pt.x as f32 / self.d, pt.y as f32 / self.d, 0., 0.);
-        match speed::Menu::new(self.hwnd, anchor, self.d, self.full(), 0, keyboard, rows) {
+        self.show_actions(rows, 0, keyboard);
+    }
+    fn show_actions(&mut self, rows: Vec<Row>, selected: usize, keyboard: bool) {
+        match speed::Menu::new(
+            self,
+            self.extensions.anchor,
+            self.d,
+            self.full(),
+            selected,
+            keyboard,
+            rows,
+        ) {
             Ok(menu) => {
                 self.popup = Some(menu);
                 self.paint_popup();
-                self.redraw();
                 trace("context menu open");
             }
             Err(_) => self.hint("无法打开右键菜单"),
@@ -224,6 +279,31 @@ impl App {
                 self.save_text(true, utf8);
             }
             Command::Encoding(manual) => self.apply_encoding(manual),
+            Command::Actions(folder, settings) => self.query_actions(folder, settings),
+            Command::Loading => {}
+            Command::Back => self.root_actions(true, self.extensions.root_page),
+            Command::Hub => self.query_actions(false, false),
+            Command::RootPage(page) => self.root_actions(true, page),
+            Command::Shortcut(i) => {
+                let (folder, name) = self.extensions.shortcuts[i].clone();
+                self.invoke_action(name, folder)
+            }
+            Command::SettingsBack => self.actions_page(None),
+            Command::Edit(i) => self.edit_place(i),
+            Command::Set(i, place) => {
+                if !self.extensions.change(i, place) {
+                    self.share_error("无法保存菜单设置");
+                }
+                self.actions_page(Some(i));
+            }
+            Command::Page(page) => {
+                self.extensions.page = page;
+                self.actions_page(None)
+            }
+            Command::Item(i) => {
+                self.invoke_action(self.extensions.items[i].clone(), self.extensions.folder)
+            }
+
             Command::File => self.copy_current(true),
             Command::PathText => self.copy_current(false),
             Command::Selection => {
@@ -244,7 +324,7 @@ impl App {
                 if let Some(path) = self.files.get(self.index).cloned() {
                     let tx = self.tx.clone();
                     thread::spawn(move || {
-                        tx.send(Event::Wallpaper(if crate::wallpaper::launch(&path) {
+                        tx.send(Event::Notice(if crate::wallpaper::launch(&path) {
                             "已启用动态壁纸"
                         } else {
                             "无法启动动态壁纸，请检查视频或桌面环境"
@@ -260,31 +340,6 @@ impl App {
             Command::Clean => self.toggle_clean(),
             Command::Open => self.act(Action::Open),
             Command::Folder => self.act(Action::Folder),
-            Command::MiDrop => {
-                if self
-                    .editor
-                    .as_ref()
-                    .is_some_and(|ed| ed.new_file || ed.dirty())
-                {
-                    self.share_error("请先保存文档，再使用小米互传");
-                    return;
-                }
-                let Some(path) = self.files.get(self.index) else {
-                    return;
-                };
-                if !path.is_file() {
-                    self.share_error("原文件已移动或无法访问");
-                    return;
-                }
-                match crate::midrop::send(path) {
-                    Ok(true) => {}
-                    Ok(false) => self.share_error("小米互传暂不可用，请检查小米互联服务"),
-                    Err(e) => {
-                        trace(&format!("MiDrop {e}"));
-                        self.share_error("无法启动小米互传，请检查小米互联服务");
-                    }
-                }
-            }
         }
     }
 }
@@ -296,7 +351,18 @@ pub(super) enum Command {
     File,
     PathText,
     Selection,
-    MiDrop,
+
+    Hub,
+    RootPage(usize),
+    Shortcut(usize),
+    Set(usize, Place),
+    Edit(usize),
+    SettingsBack,
+    Actions(bool, bool),
+    Loading,
+    Page(usize),
+    Item(usize),
+    Back,
     Wallpaper,
     Live,
     StopLive,
@@ -308,7 +374,7 @@ pub(super) enum Command {
 pub(super) struct Row {
     pub cmd: Command,
     pub icon: char,
-    pub label: &'static str,
+    pub label: String,
     pub key: &'static str,
     pub top: f32,
     pub group: bool,
@@ -327,7 +393,7 @@ impl Row {
         rows.push(Self {
             cmd,
             icon,
-            label,
+            label: label.into(),
             key,
             group,
             top,
@@ -337,7 +403,7 @@ impl Row {
         matches!(self.cmd, Command::SaveAs(_) | Command::Encoding(_))
     }
 }
-pub(super) const WIDTH: f32 = 222.;
+pub(super) const WIDTH: f32 = 248.;
 #[test]
 fn shell_reads_exactly_one_original_file() {
     use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
@@ -358,5 +424,298 @@ fn shell_reads_exactly_one_original_file() {
             let _ = GlobalFree(text);
             assert_eq!(decoded.unwrap(), path);
         }
+    }
+}
+
+impl App {
+    fn action_path(&self, folder: bool) -> Option<PathBuf> {
+        let mut path = std::path::absolute(self.files.get(self.index)?).ok()?;
+        if !path.is_file() {
+            return None;
+        }
+        if folder && !path.pop() {
+            return None;
+        }
+        Some(path)
+    }
+    fn menu_target(&self, folder: bool) -> Option<PathBuf> {
+        if self.editor.as_ref().is_some_and(|ed| ed.new_file) {
+            return None;
+        }
+        let mut path = std::path::absolute(self.files.get(self.index)?).ok()?;
+        if folder && !path.pop() {
+            return None;
+        }
+        Some(path)
+    }
+    pub(super) fn warm_actions(&mut self) {
+        let Some(path) = self.menu_target(false) else {
+            return;
+        };
+        if self.loading
+            || self.error.is_some()
+            || path.as_os_str().to_string_lossy().starts_with(r"\\")
+        {
+            return;
+        }
+        if self.extensions.cached(false, &path).is_none() {
+            self.extensions.start(self.id, false, path, self.tx.clone());
+        }
+    }
+    fn query_actions(&mut self, folder: bool, settings: bool) {
+        let Some(path) = self.menu_target(folder) else {
+            return;
+        };
+        let e = &mut self.extensions;
+        e.folder = folder;
+        e.settings = settings;
+        e.page = 0;
+        if let Some(items) = e.cached(folder, &path) {
+            trace("actions cached");
+            let items = items.to_vec();
+            self.populate_actions(items);
+            return;
+        }
+        e.start(self.id, folder, path, self.tx.clone());
+        let mut rows = vec![];
+        Row::push(
+            &mut rows,
+            Command::Loading,
+            '\u{e895}',
+            "正在读取系统菜单…",
+            "",
+            false,
+        );
+        self.show_actions(rows, 0, false);
+    }
+    pub(super) fn loaded_actions(
+        &mut self,
+        folder: bool,
+        path: PathBuf,
+        items: Option<Vec<String>>,
+    ) {
+        let e = &mut self.extensions;
+        e.pending[folder as usize] = false;
+        if let Some(ref list) = items {
+            e.cache[folder as usize] = Some((path.clone(), Instant::now(), list.clone()));
+            trace("actions cached result");
+        }
+        if e.folder != folder
+            || !self
+                .popup
+                .as_ref()
+                .is_some_and(|m| m.rows.first().is_some_and(|r| r.cmd == Command::Loading))
+        {
+            return;
+        }
+        self.dismiss_popup();
+        if self.menu_target(folder).as_ref() != Some(&path) {
+            self.query_actions(folder, self.extensions.settings);
+            return;
+        }
+        if items.is_none() {
+            self.share_error("系统应用列表读取失败，请重新打开菜单重试");
+        }
+        self.populate_actions(items.unwrap_or_default());
+    }
+    fn populate_actions(&mut self, mut items: Vec<String>) {
+        let e = &mut self.extensions;
+        if !e.settings {
+            items.retain(|name| e.place(e.folder, name) != Place::Hidden);
+        } else {
+            if !e.folder {
+                items.extend([FOLDERS.to_owned(), CONFIG.to_owned()]);
+            }
+            for (folder, name) in e.pinned() {
+                if folder == e.folder && !items.contains(&name) {
+                    items.push(name);
+                }
+            }
+        }
+        e.items = items;
+        self.actions_page(None)
+    }
+    fn edit_place(&mut self, i: usize) {
+        use Command::*;
+        let e = &self.extensions;
+        let name = &e.items[i];
+        let mut rows = vec![];
+        Row::push(&mut rows, SettingsBack, '\u{e72b}', "", "", false);
+        rows[0].label = name.clone();
+        for (place, text) in [
+            (Place::Outer, "显示在最外层"),
+            (Place::More, "只在更多应用中显示"),
+            (Place::Hidden, "隐藏此项"),
+        ] {
+            if name == CONFIG && place == Place::Hidden {
+                continue;
+            }
+            let glyph = if place == e.place(e.folder, name) {
+                '\u{e73e}'
+            } else {
+                '\u{e739}'
+            };
+            Row::push(
+                &mut rows,
+                Set(i, place),
+                glyph,
+                text,
+                "",
+                place == Place::Outer,
+            );
+        }
+        self.show_actions(rows, 0, true)
+    }
+    fn actions_page(&mut self, focus: Option<usize>) {
+        use Command::*;
+        let e = &self.extensions;
+        let mut rows = Vec::new();
+        let title = match (e.settings, e.folder) {
+            (true, false) => "右键菜单设置 · 文件",
+            (true, true) => "右键菜单设置 · 文件夹",
+            (false, true) => "操作所在文件夹",
+            _ => "更多应用",
+        };
+        Row::push(
+            &mut rows,
+            if e.folder || e.settings { Hub } else { Back },
+            '\u{e72b}',
+            title,
+            "返回",
+            false,
+        );
+        if e.settings {
+            Row::push(
+                &mut rows,
+                Actions(!e.folder, true),
+                '\u{e8ab}',
+                if e.folder {
+                    "切换到文件设置"
+                } else {
+                    "切换到文件夹设置"
+                },
+                "",
+                false,
+            );
+        }
+        const SIZE: usize = 8;
+        let start = e.page * SIZE;
+        let mut selected = 0;
+        for (i, name) in e.items.iter().enumerate().skip(start).take(SIZE) {
+            if focus == Some(i) {
+                selected = rows.len()
+            }
+            let place = e.place(e.folder, name);
+            let (cmd, icon, key) = if e.settings {
+                (
+                    Edit(i),
+                    match place {
+                        Place::Outer => '\u{e718}',
+                        Place::More => '\u{e8a5}',
+                        Place::Hidden => '\u{ed1a}',
+                    },
+                    place.label(),
+                )
+            } else {
+                (Item(i), '\u{e8a5}', "")
+            };
+            Row::push(&mut rows, cmd, icon, "", key, i == start);
+            rows.last_mut().unwrap().label = name.clone();
+        }
+        if e.items.len() > SIZE {
+            let pages = e.items.len().div_ceil(SIZE);
+            Row::push(
+                &mut rows,
+                Page((e.page + 1) % pages),
+                '\u{e72a}',
+                "",
+                "",
+                true,
+            );
+            rows.last_mut().unwrap().label = format!("下一页　{}/{}", e.page + 1, pages);
+            if e.page > 0 {
+                Row::push(&mut rows, Page(e.page - 1), '\u{e72b}', "上一页", "", false);
+            }
+        }
+        if !e.settings {
+            if !e.folder && e.place(false, FOLDERS) != Place::Hidden {
+                Row::push(
+                    &mut rows,
+                    Actions(true, false),
+                    '\u{e8b7}',
+                    FOLDERS,
+                    "›",
+                    true,
+                );
+            }
+            Row::push(
+                &mut rows,
+                Actions(e.folder, true),
+                '\u{e713}',
+                "右键菜单设置",
+                "",
+                true,
+            );
+        }
+        self.show_actions(rows, selected, true)
+    }
+    fn invoke_action(&mut self, name: String, folder: bool) {
+        if !folder && self.edited() {
+            self.share_error("请先保存文档，再使用第三方应用");
+            return;
+        }
+        let Some(path) = self.action_path(folder) else {
+            self.share_error("原文件已移动或无法访问");
+            return;
+        };
+        let tx = self.tx.clone();
+        if (folder || name.contains("删除") || name.to_lowercase().contains("delete"))
+            && self
+                .prompt(
+                    if folder {
+                        "要对整个文件夹执行操作吗？"
+                    } else {
+                        "要执行这项文件操作吗？"
+                    },
+                    &format!("{}\n{}", name, path.display()),
+                    &[(2, "取消"), (1, "继续")],
+                    None,
+                )
+                .0
+                != 1
+        {
+            return;
+        }
+        if name == MI && !folder {
+            match crate::midrop::send(&path) {
+                Ok(true) => {}
+                Ok(false) => self.share_error("小米互传暂不可用，请检查小米互联服务"),
+                Err(_) => self.share_error("无法启动小米互传，请检查小米互联服务"),
+            }
+            return;
+        }
+        if name == WE {
+            if explorer::wetype().is_none() {
+                self.share_error("微信输入法隔空传送不可用，请检查安装状态");
+            } else if let Err(error) = explorer::we_send(self.hwnd, &path) {
+                self.share_error(&format!("微信隔空传送未启动：{}", error.message()));
+            }
+            return;
+        }
+        let hwnd = self.hwnd.0 as isize;
+        thread::spawn(move || {
+            if !explorer::invoke(&path, hwnd, &name) {
+                tx.send(Event::Notice("操作未完成，请检查对应软件是否可用"))
+            }
+        });
+    }
+}
+
+fn action_kind(folder: bool, name: &str, fallback: Command) -> (Command, char) {
+    use Command::*;
+    match (folder, name) {
+        (false, FOLDERS) => (Actions(true, false), '\u{e8b7}'),
+        (false, CONFIG) => (Actions(false, true), '\u{e713}'),
+        _ => (fallback, if folder { '\u{e8b7}' } else { '\u{e8a5}' }),
     }
 }

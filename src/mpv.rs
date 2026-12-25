@@ -565,7 +565,7 @@ pub fn worker(host: isize, out: Inbox) -> mpsc::Sender<Command> {
             } else if p.boost.is_some() {
                 16
             } else if p.loaded && p.status.paused {
-                90
+                350
             } else {
                 32
             };

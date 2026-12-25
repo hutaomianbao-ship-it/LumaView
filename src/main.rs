@@ -2,6 +2,7 @@
 mod code;
 mod document;
 mod editor;
+mod explorer;
 mod markdown;
 mod midrop;
 mod model;
@@ -20,7 +21,8 @@ use windows::Win32::{
     UI::WindowsAndMessaging::{PostMessageW, WM_APP},
 };
 enum Event {
-    Wallpaper(&'static str),
+    Explorer(u64, bool, PathBuf, Option<Vec<String>>),
+    Notice(&'static str),
     Preview(u64, photo::Image),
     Photo(u64, photo::Picture),
     Playback(u64, mpv::Status),
@@ -63,6 +65,9 @@ mod app;
 mod shell;
 mod tray;
 fn main() {
+    if explorer::helper() {
+        return;
+    }
     trace("startup");
     if let Err(err) = shell::run() {
         use windows::{

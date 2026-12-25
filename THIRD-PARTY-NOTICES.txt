@@ -1,4 +1,4 @@
-映格 LumaView 1.4.19
+映格 LumaView 1.4.23
 应用程序采用 GPL-3.0-or-later，见 LICENSE。应用源码和构建脚本随单独的源码包提供。
 
 libmpv-2.dll  /  mpv Windows x86_64  /  20261210  /  afd386480c

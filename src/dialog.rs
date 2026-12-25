@@ -311,7 +311,7 @@ unsafe extern "system" fn procedure(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
 }
 
 impl App {
-    fn prompt(
+    pub(in crate::app) fn prompt(
         &self,
         title: &str,
         body: &str,

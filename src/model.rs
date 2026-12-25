@@ -54,18 +54,30 @@ pub fn extension(p: &Path) -> String {
         .to_ascii_lowercase()
 }
 pub fn kind(p: &Path) -> Option<Kind> {
-    let ext = extension(p);
-    [
-        (PICTURES, Kind::Photo),
-        (MOTION, Kind::Animation),
-        (CLIPS, Kind::Movie),
-        (MUSIC, Kind::Music),
-        (TEXT, Kind::Doc),
-        (CODE, Kind::Doc),
-    ]
-    .into_iter()
-    .find(|(set, _)| set.split_whitespace().any(|v| v == ext))
-    .map(|(_, k)| k)
+    static TYPES: std::sync::OnceLock<std::collections::HashMap<&'static str, Kind>> =
+        std::sync::OnceLock::new();
+    let ext = p.extension()?.to_str()?;
+    let map = TYPES.get_or_init(|| {
+        let mut map = std::collections::HashMap::new();
+        for (set, kind) in [
+            (PICTURES, Kind::Photo),
+            (MOTION, Kind::Animation),
+            (CLIPS, Kind::Movie),
+            (MUSIC, Kind::Music),
+            (TEXT, Kind::Doc),
+            (CODE, Kind::Doc),
+        ] {
+            for suffix in set.split_ascii_whitespace() {
+                map.entry(suffix).or_insert(kind);
+            }
+        }
+        map
+    });
+    if ext.bytes().any(|b| b.is_ascii_uppercase()) {
+        map.get(ext.to_ascii_lowercase().as_str()).copied()
+    } else {
+        map.get(ext).copied()
+    }
 }
 // A .ts file may contain TypeScript or an MPEG transport stream.
 // Probe only when opening or grouping, never from a paint callback.
@@ -102,19 +114,37 @@ pub fn time(t: f64) -> String {
         format!("{:02}:{:02}", sec / 60, sec % 60)
     }
 }
-pub fn collect(paths: Vec<PathBuf>, siblings: bool) -> Vec<PathBuf> {
+pub fn collect(paths: Vec<PathBuf>, group: Option<u8>) -> Vec<PathBuf> {
     use windows::{core::HSTRING, Win32::UI::Shell::StrCmpLogicalW};
+    let siblings = group.is_some();
     let mut files = Vec::new();
     for path in paths {
         if path.is_dir() {
             if let Ok(entries) = path.read_dir() {
                 let mut list: Vec<_> = entries
                     .flatten()
-                    .filter(|e| {
-                        kind(&e.path()).is_some()
-                            && e.file_type().is_ok_and(|t| t.is_file() || t.is_symlink())
+                    .filter_map(|e| {
+                        let name = e.file_name();
+                        let k = kind(Path::new(&name))?;
+                        let t = e.file_type().ok()?;
+                        if !t.is_file() && !t.is_symlink() {
+                            return None;
+                        }
+                        if let Some(want) = group {
+                            let actual = if Path::new(&name)
+                                .extension()
+                                .is_some_and(|s| s.eq_ignore_ascii_case("ts"))
+                            {
+                                open_kind(&e.path())?
+                            } else {
+                                k
+                            };
+                            if actual.group() != want {
+                                return None;
+                            }
+                        }
+                        Some((HSTRING::from(name.as_os_str()), e.path()))
                     })
-                    .map(|e| (HSTRING::from(e.file_name().as_os_str()), e.path()))
                     .collect();
                 list.sort_unstable_by(|(a, _), (b, _)| unsafe { StrCmpLogicalW(a, b) }.cmp(&0));
                 files.extend(list.into_iter().map(|(_, p)| p));

@@ -158,7 +158,7 @@ impl App {
             .unwrap_or((self.w * 0.5, self.h - 54.));
         self.tip = false;
         match speed::Menu::new(
-            self.hwnd,
+            self,
             Rect::new(x, y, 0., 0.),
             self.d,
             self.full(),

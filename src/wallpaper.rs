@@ -68,7 +68,7 @@ pub fn save(tx: Inbox, ext: &str, write: impl FnOnce(&Path) -> bool) {
         stop();
         Some(())
     };
-    tx.send(Event::Wallpaper(if apply().is_some() {
+    tx.send(Event::Notice(if apply().is_some() {
         "已设置桌面壁纸"
     } else {
         "设置壁纸失败，请检查文件或系统设置"

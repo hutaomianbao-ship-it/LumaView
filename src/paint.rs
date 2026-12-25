@@ -95,13 +95,16 @@ impl Canvas {
             let factory: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
             let dw: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             // Fall back to the legacy Windows icon family on older desktops.
-            let mut fonts = None;
-            let _ = dw.GetSystemFontCollection(&mut fonts, false);
-            let fluent = fonts.is_some_and(|fonts| {
-                let mut index = 0;
-                let mut exists = Default::default();
-                let _ = fonts.FindFamilyName(w!("Segoe Fluent Icons"), &mut index, &mut exists);
-                exists.as_bool()
+            static FLUENT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            let fluent = *FLUENT.get_or_init(|| {
+                let mut fonts = None;
+                let _ = dw.GetSystemFontCollection(&mut fonts, false);
+                fonts.is_some_and(|fonts| {
+                    let mut index = 0;
+                    let mut exists = Default::default();
+                    let _ = fonts.FindFamilyName(w!("Segoe Fluent Icons"), &mut index, &mut exists);
+                    exists.as_bool()
+                })
             });
             let prop = D2D1_RENDER_TARGET_PROPERTIES {
                 r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,

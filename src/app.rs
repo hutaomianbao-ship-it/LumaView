@@ -141,6 +141,8 @@ pub struct App {
     clean: bool,
     overlay: Overlay,
     tools: WindowTools,
+    extensions: crate::explorer::List,
+    spare_menu: Option<speed::Menu>,
     popup: Option<speed::Menu>,
     panel: Option<Panel>,
     offset: usize,
@@ -207,6 +209,8 @@ impl App {
             clean: false,
             overlay: Overlay::default(),
             tools: WindowTools::default(),
+            extensions: crate::explorer::List::load(),
+            spare_menu: None,
             popup: None,
             panel: None,
             offset: 0,
@@ -503,22 +507,20 @@ impl App {
         let tx = self.tx.clone();
         let group = self.kind.group();
         thread::spawn(move || {
-            let mut files = collect(paths, siblings);
-            if siblings {
-                files.retain(|p| open_kind(p).is_some_and(|k| k.group() == group));
-            }
+            let files = collect(paths, siblings.then_some(group));
             tx.send(Event::Files(g, files, siblings));
         });
     }
     pub fn open(&mut self, paths: Vec<PathBuf>) {
-        if paths.is_empty() || (paths.len() == 1 && !paths[0].is_dir() && !self.confirm_edits()) {
+        let single = paths.len() == 1 && !paths[0].is_dir();
+        if paths.is_empty() || (single && !self.confirm_edits()) {
             return;
         }
         self.cancel();
         self.gallery.clear();
         self.group += 1;
         self.panel = None;
-        if paths.len() == 1 && !paths[0].is_dir() {
+        if single {
             let path = paths[0].clone();
             let parent = path.parent().map(|p| p.to_owned());
             self.files = paths;
@@ -549,6 +551,10 @@ impl App {
     }
     fn reset(&mut self) {
         self.cancel();
+        unsafe {
+            let _ = KillTimer(self.hwnd, context::PREFETCH);
+        }
+        self.extensions.cancel();
         self.id += 1;
         if self.using_mpv {
             self.send(Cmd::Stop)
@@ -695,7 +701,7 @@ impl App {
     fn incoming(&mut self) {
         while let Ok(msg) = self.rx.try_recv() {
             match msg {
-                Event::Wallpaper(msg) => self.hint(msg),
+                Event::Notice(msg) => self.hint(msg),
                 Event::Shutdown => {
                     self.engine = None;
                     if self.closing {
@@ -705,6 +711,9 @@ impl App {
                     }
                 }
                 _ if self.closing => {}
+                Event::Explorer(id, folder, path, items) if id == self.id => {
+                    self.loaded_actions(folder, path, items)
+                }
                 Event::Thumb(group, path, img) if group == self.group => {
                     self.gallery.cache.insert(path, img);
                     if self.panel == Some(Panel::Files) {
@@ -788,8 +797,14 @@ impl App {
                             id, status.w, status.h, status.length
                         ));
                         self.layout()
-                    } else if self.music() || (self.bars().dock() && self.timed()) {
-                        self.redraw()
+                    } else if unsafe {
+                        IsWindowVisible(self.hwnd).as_bool() && !IsIconic(self.hwnd).as_bool()
+                    } {
+                        if self.music() {
+                            self.redraw()
+                        } else if self.kind == Kind::Movie && self.bars().dock() {
+                            self.refresh_transport()
+                        }
                     }
                     if std::env::var_os("LUMAVIEW_TRACE").is_some() {
                         trace(&format!(
@@ -1746,9 +1761,12 @@ impl App {
             }
             WM_SETCURSOR => self.cursor(),
             WM_CLOSE => {
-                self.dismiss_popup();
                 self.cancel();
+                self.spare_menu = None;
                 if self.using_mpv {
+                    if self.loading {
+                        self.status.paused = true;
+                    }
                     self.send(Cmd::Pause);
                 }
                 unsafe {
@@ -1762,6 +1780,20 @@ impl App {
                     if !paths.is_empty() {
                         self.open(paths)
                     }
+                }
+            }
+            WM_TIMER if w.0 == context::PREFETCH => {
+                unsafe {
+                    let _ = KillTimer(self.hwnd, context::PREFETCH);
+                }
+                if !self.closing
+                    && !self.loading
+                    && self.drawn
+                    && unsafe {
+                        IsWindowVisible(self.hwnd).as_bool() && !IsIconic(self.hwnd).as_bool()
+                    }
+                {
+                    self.warm_actions();
                 }
             }
             WM_TIMER if w.0 == 3 => {

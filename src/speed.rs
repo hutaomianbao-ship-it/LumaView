@@ -72,7 +72,7 @@ pub(super) struct Menu {
 }
 impl Menu {
     pub(super) fn new(
-        owner: HWND,
+        app: &mut App,
         anchor: Rect,
         d: f32,
         full: bool,
@@ -81,6 +81,7 @@ impl Menu {
         rows: Vec<context::Row>,
     ) -> Result<Self> {
         unsafe {
+            let owner = app.hwnd;
             let instance: HINSTANCE = GetModuleHandleW(None)?.into();
             let context = !rows.is_empty();
             let class = if context {
@@ -138,6 +139,38 @@ impl Menu {
             };
             let x = origin(center.x, width, bounds.left + gap, bounds.right - gap);
             let y = origin(center.y, height, bounds.top + gap, bounds.bottom - gap);
+            // The file menu and extension pages share one hidden popup, with
+            // its DirectWrite font cache intact. Speed/editor menus stay separate.
+            if context && !rows[0].is_dock_item() {
+                if let Some(mut m) = app.spare_menu.take() {
+                    if m.scale == d && m.canvas.resize(width as _, height as _, d * 96.).is_ok() {
+                        let hwnd = m.hwnd;
+                        SetWindowPos(
+                            hwnd,
+                            None,
+                            x,
+                            y,
+                            width,
+                            height,
+                            SWP_NOZORDER | SWP_NOACTIVATE,
+                        )?;
+                        let round =
+                            CreateRoundRectRgn(0, 0, width + 1, height + 1, px(23.), px(23.));
+                        if !round.is_invalid() && SetWindowRgn(hwnd, round, false) == 0 {
+                            let _ = DeleteObject(round);
+                        }
+                        m.rows = rows;
+                        m.top_left = (x - owner_pos.x, y - owner_pos.y);
+                        m.selected = selected;
+                        m.hover = keyboard.then_some(selected);
+                        m.pressed = None;
+                        m.keyboard_focus = keyboard;
+                        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                        SetCapture(owner);
+                        return Ok(m);
+                    }
+                }
+            }
             let hwnd = CreateWindowExW(
                 WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
                 class,
@@ -243,7 +276,7 @@ impl App {
             .unwrap_or(NORMAL_SPEED);
         self.tip = false;
         match Menu::new(
-            self.hwnd,
+            self,
             anchor,
             self.d,
             self.full(),
@@ -272,7 +305,12 @@ impl App {
                 }
             }
             let context = !menu.rows.is_empty();
-            drop(menu);
+            if context && !menu.rows[0].is_dock_item() {
+                unsafe {
+                    let _ = ShowWindow(menu.hwnd, SW_HIDE);
+                }
+                self.spare_menu = Some(menu);
+            }
             self.tip = false;
             self.last_move = Instant::now();
             if self.window_tools() && self.tools.dock.is_some() {

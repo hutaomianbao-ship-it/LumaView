@@ -272,7 +272,11 @@ impl App {
                 } else {
                     "ready dock hidden"
                 });
-                self.drawn = true
+                self.drawn = true;
+                // Never start extension discovery before the first real frame.
+                unsafe {
+                    SetTimer(self.hwnd, context::PREFETCH, 150, None);
+                }
             }
         } else {
             self.redraw()
@@ -764,6 +768,27 @@ impl App {
             if accent { p.on_accent } else { p.ink },
         );
     }
+    // Playback ticks only change the floating controls. Leave the underlying
+    // window and its hit-test map alone until geometry or pointer state changes.
+    pub(super) fn refresh_transport(&mut self) {
+        if !self.front() || self.dock_layer.is_none() || self.layer_failed {
+            self.redraw();
+            return;
+        }
+        let count = self.hits.len();
+        let mut layer = self.dock_layer.take();
+        let ok =
+            crate::paint::Layer::draw(&mut layer, self.hwnd, self.dock_rect(), self.d, |canvas| {
+                self.bottom(canvas)
+            })
+            .is_ok();
+        self.hits.truncate(count);
+        if ok {
+            self.dock_layer = layer
+        } else {
+            self.redraw()
+        }
+    }
     fn bottom(&mut self, c: &Canvas) {
         let dock = self.dock_rect();
         self.hitbox(Action::None, dock, "");
@@ -1158,7 +1183,7 @@ impl App {
                         },
                     );
                 }
-                let accent = over || row.cmd == context::Command::MiDrop || row.icon == '\u{e73e}';
+                let accent = over || row.icon == '\u{e73e}';
                 c.icon(
                     row.icon,
                     sq(23., r.cy(), 22.),
@@ -1166,8 +1191,22 @@ impl App {
                     if accent { p.accent } else { p.muted },
                 );
                 c.text(
-                    row.label,
-                    R::new(43., r.y, width - 53., r.h),
+                    &row.label,
+                    R::new(
+                        43.,
+                        r.y,
+                        width
+                            - if row.key.is_empty() {
+                                53.
+                            } else {
+                                68. + if row.key.is_ascii() {
+                                    row.key.len() as f32 * 6.6
+                                } else {
+                                    row.key.chars().count() as f32 * 12.
+                                }
+                            },
+                        r.h,
+                    ),
                     13.,
                     LEFT,
                     if over { p.accent } else { p.ink },

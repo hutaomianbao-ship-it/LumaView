@@ -18,7 +18,7 @@ use windows::{
 const MIDROP: GUID = GUID::from_u128(0x504d69c0_cb52_48df_b5b5_7161829fabc8);
 const MENU: &str = r"*\shell\MiDropExtMenu";
 
-fn registry_string(key: &str, name: &str) -> Option<String> {
+pub(crate) fn registry_string(key: &str, name: &str) -> Option<String> {
     // RegGetValue expands REG_EXPAND_SZ and null-terminates the buffer.
     let mut buf = [0u16; 2048];
     let mut bytes = std::mem::size_of_val(&buf) as u32;
