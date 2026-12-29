@@ -53,6 +53,7 @@ enum Action {
     Ahead5,
     Mute,
     Volume,
+    Subtitles,
     Speed,
     Fill,
     Repeat,
@@ -78,6 +79,11 @@ enum Action {
     SaveMore,
     Read,
     Encoding,
+}
+#[derive(Clone, Copy, PartialEq)]
+enum SubtitleSwitch {
+    Visibility,
+    External,
 }
 #[derive(Clone, Copy, PartialEq)]
 enum Panel {
@@ -127,6 +133,7 @@ pub struct App {
     using_mpv: bool,
     status: Status,
     opt: Options,
+    subtitle_position: u8,
     volume: u32,
     camera: Camera,
     arrows: Arrows,
@@ -194,7 +201,11 @@ impl App {
             editor: None,
             using_mpv: false,
             status: Status::default(),
-            opt: Options::default(),
+            opt: Options {
+                subtitles: mpv::Subtitles::load(),
+                ..Options::default()
+            },
+            subtitle_position: 100,
             volume: 70,
             camera: Camera::default(),
             arrows: Arrows::default(),
@@ -438,6 +449,26 @@ impl App {
         self.redraw()
     }
     fn sync_video(&mut self, side: Option<SideNav>) {
+        if self.front() && self.kind == Kind::Movie {
+            // Leave the video surface fixed. Lift ordinary bottom subtitles clear
+            // of the transport and the subtitle popup only while they are visible.
+            let position =
+                if self.bars().dock() && self.status.subtitle != mpv::SubtitleSource::None {
+                    let media = self.media_view();
+                    let top = self
+                        .popup
+                        .as_ref()
+                        .and_then(speed::Menu::subtitle_top)
+                        .unwrap_or_else(|| self.dock_rect().y);
+                    ((top - media.y) * 100. / media.h).floor().clamp(50., 100.) as u8
+                } else {
+                    100
+                };
+            if position != self.subtitle_position {
+                self.subtitle_position = position;
+                self.send(Cmd::SubtitlePosition(position));
+            }
+        }
         let show = if self.front() {
             Some(shell::VideoBounds {
                 media: self.media_view(),
@@ -789,6 +820,7 @@ impl App {
                             self.send(Cmd::Boost(self.arrows.active()))
                         }
                     }
+                    let subtitle_changed = self.loading || self.status.subtitle != status.subtitle;
                     self.status = status;
                     if self.loading {
                         self.loading = false;
@@ -804,6 +836,12 @@ impl App {
                             self.redraw()
                         } else if self.kind == Kind::Movie && self.bars().dock() {
                             self.refresh_transport()
+                        }
+                    }
+                    if subtitle_changed && self.kind == Kind::Movie {
+                        self.redraw();
+                        if self.subtitle_menu_open() {
+                            self.paint_popup();
                         }
                     }
                     if std::env::var_os("LUMAVIEW_TRACE").is_some() {
@@ -1087,6 +1125,7 @@ impl App {
             Ahead5 => self.gesture(Some(Gesture::Tap(1))),
             Mute => self.volume(if self.opt.volume > 0 { 0 } else { self.volume }),
             Speed => self.open_rates(),
+            Subtitles if self.kind == Kind::Movie => self.open_subtitles(),
             Fill if self.active() && self.kind == Kind::Movie && self.error.is_none() => {
                 self.opt.fill = !self.opt.fill;
                 self.send(Cmd::Fill(self.opt.fill));
@@ -1238,6 +1277,14 @@ impl App {
             VK_N if ctrl => NewText,
             VK_S if ctrl && shift => SaveAs,
             VK_S if ctrl => Save,
+            VK_S if self.kind == Kind::Movie => {
+                self.toggle_subtitle(if shift {
+                    SubtitleSwitch::External
+                } else {
+                    SubtitleSwitch::Visibility
+                });
+                return;
+            }
             VK_M if ctrl && self.editor.is_some() => Read,
             VK_E if ctrl && self.editor.is_some() => Encoding,
             VK_O if ctrl && shift => Folder,

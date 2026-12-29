@@ -126,7 +126,7 @@ impl App {
                 codec == Codec::Utf8,
             );
         }
-        self.text_popup(Action::Encoding, rows, selected);
+        self.dock_popup(Action::Encoding, rows, selected);
     }
     pub(super) fn apply_encoding(&mut self, manual: Option<Codec>) {
         if !self.confirm_edits() {
@@ -149,31 +149,6 @@ impl App {
             Err(e) => self.warn_text(&e),
         }
     }
-    fn text_popup(&mut self, action: Action, rows: Vec<Row>, selected: usize) {
-        let (x, y) = self
-            .hits
-            .iter()
-            .find(|h| h.action == action)
-            .map(|h| (h.rect.cx(), h.rect.y))
-            .unwrap_or((self.w * 0.5, self.h - 54.));
-        self.tip = false;
-        match speed::Menu::new(
-            self,
-            Rect::new(x, y, 0., 0.),
-            self.d,
-            self.full(),
-            selected,
-            self.focus == action,
-            rows,
-        ) {
-            Ok(menu) => {
-                self.popup = Some(menu);
-                self.paint_popup();
-                self.redraw();
-            }
-            Err(_) => self.hint("无法打开文档菜单"),
-        }
-    }
     pub(super) fn save_options(&mut self) {
         let mut rows = vec![];
         Row::push(
@@ -192,7 +167,7 @@ impl App {
             "",
             false,
         );
-        self.text_popup(Action::SaveMore, rows, 0);
+        self.dock_popup(Action::SaveMore, rows, 0);
     }
     pub(super) fn save_text(&mut self, save_as: bool, utf8: bool) -> bool {
         let Some(ed) = self.editor.as_ref() else {

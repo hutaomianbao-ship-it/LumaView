@@ -22,7 +22,8 @@ def popup(win, full=False):
     if full:
         win.post(0x200, 0, xy(w*.55, h-18*win.d))
         time.sleep(.54)
-    x, y = dock_right(win, 644) - 171.5 * win.d, h - 33 * win.d
+    speed_offset = 142 if w / win.d < 604 else 154
+    x, y = dock_right(win, 644) - speed_offset * win.d, h - 33 * win.d
     win.click_at(x, y)
     handle = menu(win)
     assert handle and USER.IsWindowVisible(handle), win.trace()[-750:]

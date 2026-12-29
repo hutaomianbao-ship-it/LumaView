@@ -275,6 +275,7 @@ impl App {
 
     pub(super) fn run_context(&mut self, cmd: Command) {
         match cmd {
+            Command::Subtitle(which) => self.toggle_subtitle(which),
             Command::SaveAs(utf8) => {
                 self.save_text(true, utf8);
             }
@@ -346,6 +347,7 @@ impl App {
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Command {
+    Subtitle(SubtitleSwitch),
     SaveAs(bool),
     Encoding(Option<crate::document::Codec>),
     File,
@@ -400,7 +402,10 @@ impl Row {
         });
     }
     pub fn is_dock_item(&self) -> bool {
-        matches!(self.cmd, Command::SaveAs(_) | Command::Encoding(_))
+        matches!(
+            self.cmd,
+            Command::SaveAs(_) | Command::Encoding(_) | Command::Subtitle(_)
+        )
     }
 }
 pub(super) const WIDTH: f32 = 248.;

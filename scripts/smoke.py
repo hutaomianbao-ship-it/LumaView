@@ -51,12 +51,16 @@ class Window:
     def __init__(self, exe, path, work, *, background=False):
         self.log = Path(work) / "trace.txt"
         self.log.write_bytes(b"")
-        env = dict(os.environ, LUMAVIEW_TRACE=str(self.log))
+        # Give each test a private instance lock and settings, even if the
+        # installed viewer is already running in the notification area.
+        env = dict(os.environ, LUMAVIEW_TRACE=str(self.log), LOCALAPPDATA=str(Path(work).resolve()))
         startup = subprocess.STARTUPINFO()
         if background:
             startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
             startup.wShowWindow = 4  # SW_SHOWNOACTIVATE
-        self.app = subprocess.Popen([exe, path], env=env, cwd=work, startupinfo=startup)
+        # A shell-extension helper may briefly outlive the window. Its working
+        # directory must not keep the temporary test profile locked.
+        self.app = subprocess.Popen([exe, path], env=env, cwd=Path(exe).parent, startupinfo=startup)
         self.h = None
         try:
             buf = c.create_unicode_buffer(32768)
@@ -64,14 +68,15 @@ class Window:
             assert KERNEL.QueryFullProcessImageNameW(wt.HANDLE(self.app._handle), 0, buf, c.byref(size))
             assert Path(buf.value).samefile(exe), buf.value
             self.wait("ready 1 ")
-            h = USER.FindWindowW("LumaView.Main", None)
+            USER.FindWindowExW.restype = wt.HWND
+            h = USER.FindWindowExW(None, None, "LumaView.Main", None)
             while h:
                 pid = wt.DWORD()
                 USER.GetWindowThreadProcessId(h, c.byref(pid))
                 if pid.value == self.app.pid:
                     self.h = wt.HWND(h)
                     break
-                h = USER.GetWindow(h, 2)
+                h = USER.FindWindowExW(None, wt.HWND(h), "LumaView.Main", None)
             assert self.h, "No window for launched PID"
             if background:
                 assert USER.SetWindowPos(self.h, 1, 0, 0, 0, 0, 0x13)  # HWND_BOTTOM, no activation
@@ -160,7 +165,7 @@ class Window:
     def close(self):
         if self.app.poll() is None:
             if self.h:
-                self.post(0x10)
+                self.post(0x8000 + 21)  # tray::QUIT. WM_CLOSE only hides the window.
             else:
                 self.app.terminate()
         try:

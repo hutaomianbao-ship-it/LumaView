@@ -1,4 +1,4 @@
-[**⬇ 下载最新版 · Windows x64 便携版（v1.4.23）**](https://github.com/hutaomianbao-ship-it/LumaView/releases/download/v1.4.23/LumaView-1.4.23-windows-x64.zip)　·　[更新说明与校验文件](https://github.com/hutaomianbao-ship-it/LumaView/releases/latest)　·　[历史版本](https://github.com/hutaomianbao-ship-it/LumaView/releases)
+[**⬇ 下载最新版 · Windows x64 便携版（v1.4.24）**](https://github.com/hutaomianbao-ship-it/LumaView/releases/download/v1.4.24/LumaView-1.4.24-windows-x64.zip)　·　[更新说明与校验文件](https://github.com/hutaomianbao-ship-it/LumaView/releases/latest)　·　[历史版本](https://github.com/hutaomianbao-ship-it/LumaView/releases)
 
 # LumaView · 映格
 
@@ -98,6 +98,21 @@
 
 ## 看视频
 
+### 字幕
+
+在底部悬浮栏点击 **字幕**。菜单会显示当前字幕来源，两个开关默认开启，切换视频和重启软件后都会保留设置。
+
+| 深色模式 · 仅保留内嵌字幕 | 日间模式 · 自动加载外挂字幕 |
+| :--- | :--- |
+| ![深色字幕菜单，外挂字幕已关闭](docs/screenshots/subtitles-dark.png) | ![日间字幕菜单，外挂字幕已开启](docs/screenshots/subtitles-light.png) |
+
+- 按 **S** 显示或隐藏字幕。已经压进视频画面的文字无法隐藏。
+- 按 **Shift + S** 切换是否自动加载同目录的外挂字幕。比如播放 `电影.mkv` 时，可以匹配 `电影.srt`、`电影.zh-CN.srt` 等文件。关闭后会立即卸载外挂字幕，有内嵌字幕时会切回内嵌字幕。重新开启会立即查找匹配文件，播放位置和暂停状态保持不变。
+
+底部悬浮栏或字幕菜单展开时，普通底部字幕会上移，收起后恢复原位。
+
+### 播放控制
+
 - 点击倍速右边的 **原比例 / 填充** 按钮，或按 **V**，切换画面显示方式。按钮显示当前状态。默认按原始比例显示完整视频。填充时按原比例居中放大，自动裁掉超出窗口的边缘。窗口尺寸改变、全屏或打开文件列表时，画面会随可用空间调整。此设置仅在本次运行中保留，不修改源文件。
 - 短按 `←` / `→` 快退或快进 5 秒，持续按住约 0.28 秒后开始 3× 回看或快进。松开按键或切到其他窗口时，恢复原先的速度和播放或暂停状态。
 - 向右使用播放器的 3× 播放。向左按时间逐步回退并静音，关键帧间隔长或解码较慢的片源可能有跳帧。
@@ -144,6 +159,8 @@
 | 视频与音乐后退 / 前进 5 秒 | 短按 ← / → |
 | 视频与音乐 3× 回看 / 快进 | 长按 ← / → |
 | 视频与音乐音量 / 静音 | ↑ / ↓ 或滚轮，M |
+| 显示或隐藏字幕 | S |
+| 自动加载外挂字幕 | Shift + S |
 | 缩略图 / 快捷键 | L / F1 |
 | 切换深浅主题 | T |
 | 切换控件 / 激活 | Tab 或 Shift + Tab / Enter 或空格 |
@@ -175,18 +192,19 @@ cargo clippy --locked --all-targets -- -D warnings
 可选的窗口测试使用 Python 3.10 以上版本的标准库，在本机桌面上运行，仅控制测试启动的窗口。可追加 `--video "视频路径"`，使用时长至少 25 秒且可定位的本地视频验证播放控制。
 
 ```powershell
-python scripts/smoke.py dist/LumaView-1.4.23-windows-x64/LumaView.exe
-python scripts/dialog_smoke.py dist/LumaView-1.4.23-windows-x64/LumaView.exe
-python scripts/doc_music_smoke.py dist/LumaView-1.4.23-windows-x64/LumaView.exe
-python scripts/dock_smoke.py dist/LumaView-1.4.23-windows-x64/LumaView.exe --video "本地测试视频.mp4"
-python scripts/compact_smoke.py dist/LumaView-1.4.23-windows-x64/LumaView.exe
-python scripts/layout_smoke.py dist/LumaView-1.4.23-windows-x64/LumaView.exe --video "本地测试视频.mp4"
-python scripts/context_smoke.py dist/LumaView-1.4.23-windows-x64/LumaView.exe "本地测试视频.mp4"
-python scripts/side_smoke.py dist/LumaView-1.4.23-windows-x64/LumaView.exe --video "本地测试视频.mp4"
-python scripts/fullscreen_smoke.py dist/LumaView-1.4.23-windows-x64/LumaView.exe --video "本地测试视频.mp4"
-python scripts/speed_smoke.py dist/LumaView-1.4.23-windows-x64/LumaView.exe "本地测试视频.mp4"
-# 以下测试还需要 FFmpeg，用于生成临时视频，检查显示比例及悬浮条区域。
-python scripts/fill_smoke.py dist/LumaView-1.4.23-windows-x64/LumaView.exe
+python scripts/smoke.py dist/LumaView-1.4.24-windows-x64/LumaView.exe
+python scripts/dialog_smoke.py dist/LumaView-1.4.24-windows-x64/LumaView.exe
+python scripts/doc_music_smoke.py dist/LumaView-1.4.24-windows-x64/LumaView.exe
+python scripts/dock_smoke.py dist/LumaView-1.4.24-windows-x64/LumaView.exe --video "本地测试视频.mp4"
+python scripts/compact_smoke.py dist/LumaView-1.4.24-windows-x64/LumaView.exe
+python scripts/layout_smoke.py dist/LumaView-1.4.24-windows-x64/LumaView.exe --video "本地测试视频.mp4"
+python scripts/context_smoke.py dist/LumaView-1.4.24-windows-x64/LumaView.exe "本地测试视频.mp4"
+python scripts/side_smoke.py dist/LumaView-1.4.24-windows-x64/LumaView.exe --video "本地测试视频.mp4"
+python scripts/fullscreen_smoke.py dist/LumaView-1.4.24-windows-x64/LumaView.exe --video "本地测试视频.mp4"
+python scripts/speed_smoke.py dist/LumaView-1.4.24-windows-x64/LumaView.exe "本地测试视频.mp4"
+# 以下测试还需要 FFmpeg，用于生成临时视频，检查显示比例、悬浮条及字幕切换。
+python scripts/fill_smoke.py dist/LumaView-1.4.24-windows-x64/LumaView.exe
+python scripts/subtitles_smoke.py dist/LumaView-1.4.24-windows-x64/LumaView.exe
 ```
 
 UI 的间距、控件分组和键盘焦点参考 [WinUI Gallery](https://github.com/microsoft/WinUI-Gallery) 与 [Fluent 2 工具栏使用指南](https://fluent2.microsoft.design/components/web/react/core/toolbar/usage)。图片导航和视频控件的交互参考了[果核看图](https://pic.ghxi.com/zh/docs/viewing)和 [IINA](https://iina.io/)。首页插画由项目内的 scripts/art.cjs 绘制。项目许可为 GPL-3.0-or-later，见 `LICENSE`。依赖说明见 `THIRD-PARTY-NOTICES.txt` 和 `RUST-LICENSES.txt`。

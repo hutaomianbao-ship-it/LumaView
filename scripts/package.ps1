@@ -59,6 +59,7 @@ try {
 
     # Use explicit inputs so an older distribution, traces or user files
     # in the output directory can never become part of the next archive.
+    Add-Type -AssemblyName System.IO.Compression
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     function Write-LumaArchive([string]$Prefix, [string]$Base, [string[]]$Files) {
         $dest = Join-Path $dist "$Prefix.zip"

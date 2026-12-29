@@ -178,6 +178,7 @@ impl Menu {
                     match rows[0].cmd {
                         context::Command::SaveAs(_) => w!("保存选项"),
                         context::Command::Encoding(_) => w!("选择编码"),
+                        context::Command::Subtitle(_) => w!("字幕设置"),
                         _ => w!("文件菜单"),
                     }
                 } else {
@@ -220,6 +221,13 @@ impl Menu {
         }
     }
 
+    pub(super) fn subtitle_top(&self) -> Option<f32> {
+        self.rows
+            .first()
+            .filter(|r| matches!(r.cmd, context::Command::Subtitle(_)))
+            .map(|_| self.top_left.1 as f32 / self.scale)
+    }
+
     fn hit(&self, l: LPARAM) -> Option<usize> {
         let (x, y) = shell::point(l);
         let x = (x - self.top_left.0) as f32 / self.scale;
@@ -258,6 +266,94 @@ impl Drop for Menu {
 }
 
 impl App {
+    pub(super) fn dock_popup(&mut self, action: Action, rows: Vec<context::Row>, selected: usize) {
+        let (x, y) = self
+            .hits
+            .iter()
+            .find(|h| h.action == action)
+            .map(|h| (h.rect.cx(), h.rect.y))
+            .unwrap_or((self.w * 0.5, self.h - 54.));
+        self.tip = false;
+        match Menu::new(
+            self,
+            Rect::new(x, y, 0., 0.),
+            self.d,
+            self.full(),
+            selected,
+            self.focus == action,
+            rows,
+        ) {
+            Ok(menu) => {
+                self.popup = Some(menu);
+                self.paint_popup();
+                self.redraw();
+            }
+            Err(_) => self.hint("无法打开菜单"),
+        }
+    }
+
+    pub(super) fn subtitle_menu_open(&self) -> bool {
+        self.popup.as_ref().and_then(Menu::subtitle_top).is_some()
+    }
+
+    pub(super) fn open_subtitles(&mut self) {
+        use context::{Command::Subtitle, Row};
+        let mut rows = Vec::new();
+        Row::push(
+            &mut rows,
+            Subtitle(SubtitleSwitch::Visibility),
+            ' ',
+            "显示字幕",
+            "S",
+            false,
+        );
+        Row::push(
+            &mut rows,
+            Subtitle(SubtitleSwitch::External),
+            ' ',
+            "自动加载外挂字幕",
+            "Shift+S",
+            false,
+        );
+        self.dock_popup(Action::Subtitles, rows, 0);
+    }
+
+    pub(super) fn toggle_subtitle(&mut self, which: SubtitleSwitch) {
+        if !self.active() || self.kind != Kind::Movie || self.error.is_some() {
+            return;
+        }
+        let mut prefs = self.opt.subtitles;
+        let message = match which {
+            SubtitleSwitch::Visibility => {
+                prefs.visible = !prefs.visible;
+                if prefs.visible {
+                    "已开启字幕"
+                } else {
+                    "已隐藏字幕"
+                }
+            }
+            SubtitleSwitch::External => {
+                prefs.external = !prefs.external;
+                if prefs.external {
+                    "已开启自动加载外挂字幕"
+                } else {
+                    "已关闭外挂字幕"
+                }
+            }
+        };
+        self.opt.subtitles = prefs;
+        self.send(Cmd::Subtitles(prefs));
+        if prefs.save().is_err() {
+            self.hint("字幕设置已生效，但无法保存");
+        } else if !self.subtitle_menu_open() {
+            self.hint(message);
+        }
+        if self.subtitle_menu_open() {
+            self.paint_popup();
+        }
+        self.redraw();
+    }
+
     pub(super) fn open_rates(&mut self) {
         if !self.timed() || self.error.is_some() {
             return;
@@ -332,7 +428,13 @@ impl App {
     fn choose_popup(&mut self, index: usize) {
         if let Some(row) = self.popup.as_ref().and_then(|m| m.rows.get(index)) {
             let cmd = row.cmd;
-            self.dismiss_popup();
+            // Keep both switches available and show the resulting track immediately.
+            if !matches!(cmd, context::Command::Subtitle(_)) {
+                self.dismiss_popup();
+            } else if let Some(menu) = self.popup.as_mut() {
+                menu.pressed = None;
+                menu.selected = index;
+            }
             self.run_context(cmd);
             return;
         }
@@ -393,6 +495,11 @@ impl App {
             }
             WM_KEYDOWN => match VIRTUAL_KEY(w.0 as u16) {
                 VK_ESCAPE => self.dismiss_popup(),
+                VK_S if menu.subtitle_top().is_some() => {
+                    if l.0 & (1 << 30) == 0 && unsafe { GetKeyState(VK_CONTROL.0 as _) } >= 0 {
+                        self.choose_popup(usize::from(unsafe { GetKeyState(VK_SHIFT.0 as _) } < 0));
+                    }
+                }
                 VK_RETURN | VK_SPACE => {
                     if l.0 & (1 << 30) == 0 {
                         let i = menu.hover.unwrap_or(menu.selected);

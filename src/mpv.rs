@@ -4,6 +4,8 @@ use crate::{model::Kind, Event, Inbox};
 use libloading::Library;
 #[path = "preview.rs"]
 pub(crate) mod preview;
+#[path = "subtitles.rs"]
+mod subtitles;
 use std::{
     ffi::{c_char, c_void, CStr, CString},
     path::{Path, PathBuf},
@@ -12,6 +14,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+pub(crate) use subtitles::{SubtitleSource, Subtitles};
 
 type Handle = *mut c_void;
 type Str = *const c_char;
@@ -124,7 +127,9 @@ impl Api {
                 ("idle", "yes"),
                 ("force-window", "no"),
                 ("image-display-duration", "inf"),
-                ("sub-auto", "exact"),
+                // Only the main movie player opts in. Never scan for subtitles
+                // in a preview, a wallpaper or an audio/image decoder.
+                ("sub-auto", "no"),
                 ("audio-file-auto", "no"),
                 ("save-position-on-quit", "no"),
                 ("resume-playback", "no"),
@@ -251,6 +256,7 @@ pub struct Options {
     pub speed: f64,
     pub repeat: bool,
     pub fill: bool,
+    pub subtitles: Subtitles,
 }
 impl Default for Options {
     fn default() -> Self {
@@ -259,11 +265,13 @@ impl Default for Options {
             speed: 1.,
             repeat: false,
             fill: false,
+            subtitles: Subtitles::default(),
         }
     }
 }
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Status {
+    pub subtitle: SubtitleSource,
     pub level: f32,
     pub time: f64,
     pub length: f64,
@@ -285,6 +293,8 @@ pub enum Command {
     Speed(f64),
     Loop(bool),
     Fill(bool),
+    Subtitles(Subtitles),
+    SubtitlePosition(u8),
     Boost(i8),
     Restore,
     View(f32, f32, f32, u32),
@@ -310,6 +320,7 @@ struct Player {
     loaded: bool,
     status: Status,
     opt: Options,
+    pending_subtitles: Option<Subtitles>,
     boost: Option<Boost>,
     kind: Kind,
 }
@@ -320,6 +331,7 @@ impl Player {
         self.opt = opt;
         self.kind = k;
         let a = &self.api;
+        a.prepare_subtitles(k, opt.subtitles);
         a.set("volume", opt.volume);
         // Read frame energy from mpv's audio pipeline, never from the microphone.
         a.set("af", if k==Kind::Music {"@meter:lavfi=[astats=metadata=1:reset=1:measure_perchannel=none:measure_overall=RMS_level]"}else{""});
@@ -353,6 +365,7 @@ impl Player {
             self.api.osd("", 0);
         }
         self.id = 0;
+        self.pending_subtitles = None;
         self.loaded = false;
         self.status = Status::default()
     }
@@ -401,6 +414,13 @@ impl Player {
                     self.api.set("panscan", u8::from(fill));
                 }
             }
+            Subtitles(settings) => {
+                // A command received during load must wait for the new track list.
+                if self.kind == Kind::Movie {
+                    self.pending_subtitles = Some(settings);
+                }
+            }
+            SubtitlePosition(position) => self.api.set("sub-pos", position),
             Speed(s) => {
                 self.opt.speed = s;
                 if self.boost.is_none() {
@@ -497,6 +517,23 @@ impl Player {
             return;
         }
 
+        let old = self.status;
+        let changes = self.pending_subtitles.take();
+        if self.kind == Kind::Movie && (new || changes.is_some()) {
+            if let Some(settings) = changes {
+                a.update_subtitles(self.opt.subtitles, settings);
+                self.opt.subtitles = settings;
+            }
+            self.status.subtitle = a.subtitle_source();
+            if std::env::var_os("LUMAVIEW_TRACE").is_some() {
+                crate::trace(&format!(
+                    "subtitles visible={} external={} source={:?}",
+                    a.flag(c"sub-visibility"),
+                    self.opt.subtitles.external,
+                    self.status.subtitle,
+                ));
+            }
+        }
         if let Some(b) = &mut self.boost {
             if b.dir < 0 && b.last_seek.elapsed() >= Duration::from_millis(47) {
                 let target = b.target();
@@ -508,7 +545,6 @@ impl Player {
                 }
             }
         }
-        let old = self.status;
         self.status.time = a.number(c"time-pos").unwrap_or(old.time).max(0.);
         self.status.paused = a.flag(c"pause");
         self.status.ended = a.flag(c"eof-reached");
@@ -518,6 +554,7 @@ impl Player {
                 old.level + (target - old.level) * if target > old.level { 0.68 } else { 0.22 };
         }
         if new
+            || old.subtitle != self.status.subtitle
             || old.time != self.status.time
             || old.paused != self.status.paused
             || old.ended != self.status.ended
@@ -556,6 +593,7 @@ pub fn worker(host: isize, out: Inbox) -> mpsc::Sender<Command> {
             loaded: false,
             status: Status::default(),
             opt: Options::default(),
+            pending_subtitles: None,
             boost: None,
             kind: Kind::Movie,
         };

@@ -993,7 +993,21 @@ impl App {
             "静音 / 恢复   M",
         );
 
-        let cx = dock.cx();
+        // Reserve room for all three movie buttons even at the minimum window
+        // width. Only shift the transport when the centered row would overlap.
+        let compact = w < 572.;
+        let cx = if self.kind == Kind::Movie {
+            let reserved = if wide {
+                319.
+            } else if compact {
+                264.
+            } else {
+                287.
+            };
+            dock.cx().min(right - reserved)
+        } else {
+            dock.cx()
+        };
         let side = if wide { 74. } else { 42. };
         let available = (cx - side - 22.) - (vx + 19.);
         if available >= 44. {
@@ -1081,8 +1095,36 @@ impl App {
             },
         );
 
-        if self.kind == Kind::Movie {
-            let r = R::new(right - 139., cy - 13., 59., 26.);
+        let rate = if self.kind == Kind::Movie {
+            let button = |offset, width| R::new(right - offset, cy - 13., width, 26.);
+            let (sub, rate, r) = if compact {
+                (button(201., 35.), button(162., 40.), button(118., 44.))
+            } else {
+                (button(224., 42.), button(176., 44.), button(126., 50.))
+            };
+            let show = self.subtitle_menu_open()
+                || (self.opt.subtitles.visible
+                    && self.status.subtitle != mpv::SubtitleSource::None);
+            let over = self.hitbox(Action::Subtitles, sub, "字幕设置   S / Shift+S");
+            c.round(
+                sub,
+                7.,
+                if over {
+                    p.hover
+                } else if show {
+                    p.selected
+                } else {
+                    p.surface
+                },
+            );
+            c.text(
+                "字幕",
+                sub,
+                12.5,
+                CENTER | BOLD,
+                if show { p.accent } else { p.ink },
+            );
+
             let fill = self.opt.fill;
             let over = self.hitbox(
                 Action::Fill,
@@ -1111,13 +1153,11 @@ impl App {
                 CENTER | BOLD,
                 if fill { p.accent } else { p.ink },
             );
-        }
-        let r = R::new(
-            right - if self.music() { 132. } else { 197. },
-            cy - 13.,
-            51.,
-            26.,
-        );
+            rate
+        } else {
+            R::new(right - 132., cy - 13., 51., 26.)
+        };
+        let r = rate;
         let over = self.hitbox(Action::Speed, r, "选择播放速度")
             || self.popup.as_ref().is_some_and(|m| m.rows.is_empty());
         let boost = self.arrows.active() != 0;
@@ -1182,6 +1222,38 @@ impl App {
                             p.selected
                         },
                     );
+                }
+                if let context::Command::Subtitle(which) = row.cmd {
+                    let enabled = match which {
+                        SubtitleSwitch::Visibility => {
+                            let source = match self.status.subtitle {
+                                mpv::SubtitleSource::None if self.loading => "检测中",
+                                mpv::SubtitleSource::None => "无可用字幕",
+                                mpv::SubtitleSource::Embedded => "内嵌字幕",
+                                mpv::SubtitleSource::External => "外挂字幕",
+                            };
+                            c.text(source, R::new(83., r.y, 72., r.h), 11.5, LEFT, p.muted);
+                            self.opt.subtitles.visible
+                        }
+                        SubtitleSwitch::External => self.opt.subtitles.external,
+                    };
+                    c.text(&row.label, R::new(17., r.y, 111., r.h), 13., LEFT, p.ink);
+                    c.text(
+                        row.key,
+                        R::new(width - 117., r.y, 54., r.h),
+                        11.5,
+                        RIGHT | LATIN,
+                        p.muted,
+                    );
+                    let rail = R::new(width - 49., r.cy() - 8.5, 32., 17.);
+                    c.round(rail, 8.5, if enabled { p.accent } else { p.track });
+                    c.dot(
+                        rail.x + if enabled { 23.5 } else { 8.5 },
+                        rail.cy(),
+                        6.,
+                        if enabled { p.on_accent } else { p.ink },
+                    );
+                    continue;
                 }
                 let accent = over || row.icon == '\u{e73e}';
                 c.icon(
@@ -1304,14 +1376,26 @@ impl App {
                     ("打开文件夹", "Ctrl + Shift + O"),
                     ("切换文件", "PgUp  /  PgDn"),
                     ("缩略图列表", "L"),
-                    ("拖动图片", "按住左键移动"),
+                    if self.kind == Kind::Movie {
+                        ("显示 / 隐藏字幕", "S")
+                    } else {
+                        ("拖动图片", "按住左键移动")
+                    },
                     if self.kind == Kind::Movie {
                         ("原比例 / 填充", "V")
                     } else {
                         ("图片缩放", "滚轮  /  +  −")
                     },
-                    ("适应窗口 / 原始大小", "0  /  1"),
-                    ("居中 / 向右旋转", "C  /  R"),
+                    if self.kind == Kind::Movie {
+                        ("自动加载外挂字幕", "Shift + S")
+                    } else {
+                        ("适应窗口 / 原始大小", "0  /  1")
+                    },
+                    if self.kind == Kind::Movie {
+                        ("切换深浅主题", "T")
+                    } else {
+                        ("居中 / 向右旋转", "C  /  R")
+                    },
                     ("播放或暂停", "空格"),
                     ("快退或快进 5 秒", "←  /  →"),
                     ("3 倍速回看或快进", "长按  ←  /  →"),
